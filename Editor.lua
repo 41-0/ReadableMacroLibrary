@@ -1,58 +1,11 @@
 local RML = ReadableMacroLibrary
 local indentUnit = "    "
 
-local function skipLongBracket(text, startAt)
-    local _, openerEnd, equals = string.find(text, "^%[(=*)%[", startAt)
-    if not openerEnd then return nil end
-    local closer = "]" .. equals .. "]"
-    if equals ~= "" then
-        local _, last = string.find(text, closer, openerEnd + 1, true)
-        return last
-    end
-
-    -- Lua 5.0 also allows nested plain long brackets.
-    local depth, position = 1, openerEnd + 1
-    while depth > 0 do
-        local first, last = string.find(text, "[[", position, true)
-        local closeStart, closeEnd = string.find(text, closer, position, true)
-        if not closeStart then return nil end
-        if first and first < closeStart then
-            depth, position = depth + 1, last + 1
-        else
-            depth, position = depth - 1, closeEnd + 1
-        end
-    end
-    return position - 1
-end
-
-local function skipQuoted(text, position, quote)
-    position = position + 1
-    while position <= string.len(text) do
-        local char = string.sub(text, position, position)
-        if char == quote then return position end
-        if char == "\\" then position = position + 1 end
-        position = position + 1
-    end
-end
-
 local function isCodeAt(text, index)
     local position = 1
     while position < index do
-        local char = string.sub(text, position, position)
-        local last = position
-        if char == "'" or char == '"' then
-            last = skipQuoted(text, position, char)
-        elseif string.find(text, "^%-%-", position) then
-            position = position + 2
-            if string.find(text, "^%[=*%[", position) then
-                last = skipLongBracket(text, position)
-            else
-                last = string.find(text, "[\r\n]", position)
-            end
-        elseif char == "[" and string.find(text, "^%[=*%[", position) then
-            last = skipLongBracket(text, position)
-        end
-        if not last or last >= index then return false end
+        local last = RML.LuaNonCodeEnd(text, position) or position
+        if last >= index then return false end
         position = last + 1
     end
     return true
@@ -107,7 +60,7 @@ frame:SetFrameStrata("DIALOG")
 frame:SetBackdrop(backdrop)
 frame:EnableMouse(true)
 frame:SetMovable(true)
-frame:SetClampedToScreen(true)
+frame:SetClampedToScreen(false)
 frame:RegisterForDrag("LeftButton")
 frame:SetScript("OnDragStart", function() frame:StartMoving() end)
 frame:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
@@ -308,24 +261,85 @@ RML.OnStatus = function(message)
     if not drafts[selected] then showStatus(message) end
 end
 
+local function draftStatus(draft)
+    if not draft then return nil end
+    if draft.queued then return "Body edit queued until combat ends." end
+    return "Draft: " .. draft.failure
+end
+
+local function showBodyState()
+    if not selected then return end
+    local draft = drafts[selected]
+    title:SetText(selected .. (draft and " *" or ""))
+    showStatus(draftStatus(draft) or RML.lastStatus)
+end
+
+local function saveBody(name, entry, text)
+    local ok, failure = RML.Save(name, name, entry.category, text, entry.icon)
+    if ok then
+        if text ~= entry.body then RML.lastRunIssue = nil end
+        drafts[name] = nil
+    else
+        drafts[name] = {text = text, failure = failure}
+    end
+end
+
 local function applyBody()
     if loading or not selected then return end
     local text = source:GetText() or ""
-
     local entry = RML.Get(selected)
     if not entry then return end
-    local ok, failure = RML.Save(selected, selected, entry.category, text, entry.icon)
-    if ok then
-        if text ~= entry.body then RML.lastRunIssue = nil end
-        local hadDraft = drafts[selected]
+    local draft = drafts[selected]
+
+    if text == entry.body then
+        if not draft then return end
         drafts[selected] = nil
-        if hadDraft then showStatus(RML.lastStatus) end
+    elseif draft and draft.text == text then
+        return
+    elseif RML.ShouldDeferBodyEdits() then
+        drafts[selected] = {
+            text = text, queued = true,
+            baseBody = draft and draft.queued and draft.baseBody or entry.body
+        }
     else
-        drafts[selected] = { text = text, failure = failure }
-        showStatus("Draft: " .. failure)
+        saveBody(selected, entry, text)
     end
-    title:SetText(selected .. (drafts[selected] and " *" or ""))
+    showBodyState()
 end
+
+local retryOldScriptDrafts = true
+RML.OnBodyEditsReady = function()
+    if RML.ShouldDeferBodyEdits() then return end
+    local selectedUpdated
+    for name, draft in pairs(drafts) do
+        if draft.queued then
+            local entry = RML.Get(name)
+            if not entry or (entry.body ~= draft.baseBody and entry.body ~= draft.text) then
+                drafts[name] = {text = draft.text, failure = "The stored macro changed. Edit the draft to apply it."}
+            else
+                saveBody(name, entry, draft.text)
+            end
+            if name == selected then selectedUpdated = true end
+        elseif retryOldScriptDrafts and RML.IsScriptMacro(draft.text)
+            and string.find(draft.failure or "", "/", 1, true) then
+            local entry = RML.Get(name)
+            if entry then saveBody(name, entry, draft.text) end
+            if name == selected then selectedUpdated = true end
+        end
+    end
+    retryOldScriptDrafts = false
+    if selectedUpdated and frame:IsShown() then showBodyState() end
+end
+
+local combatCheckbox = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+combatCheckbox:SetWidth(20)
+combatCheckbox:SetHeight(20)
+combatCheckbox:SetPoint("TOPLEFT", frame, "TOPLEFT", 513, -11)
+label(frame, "Apply body edits in combat", 536, -16)
+combatCheckbox:SetScript("OnClick", function()
+    local checked = combatCheckbox:GetChecked()
+    RML.SetCombatEdits(checked == 1 or checked == true)
+end)
 
 local previousText = ""
 local insertingIndent
@@ -549,7 +563,7 @@ chooseMacro = function(name)
     else
         editButton:Disable(); deleteButton:Disable(); moveButton:Disable()
     end
-    showStatus(draft and ("Draft: " .. draft.failure) or RML.lastRunIssue or RML.lastStatus)
+    showStatus(draftStatus(draft) or RML.lastRunIssue or RML.lastStatus)
     refresh()
 end
 
@@ -614,7 +628,10 @@ RML.OnSync = function()
         refresh()
     end
 end
-frame:SetScript("OnShow", function() chooseMacro(selected) end)
+frame:SetScript("OnShow", function()
+    combatCheckbox:SetChecked(RML.AllowsCombatEdits() and 1 or nil)
+    chooseMacro(selected)
+end)
 frame:SetScript("OnHide", function()
     picker:Hide()
     applyBody()

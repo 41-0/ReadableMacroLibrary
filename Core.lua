@@ -21,14 +21,113 @@ local function validName(name)
         and string.find(name, "^[A-Za-z_][A-Za-z0-9_%-]*$") ~= nil
 end
 
-local function compile(name, body)
-    -- Pasted native Lua macros can include a single leading command.
-    local _, prefixEnd = string.find(body, "^%s*/[sS][cC][rR][iI][pP][tT][ \t]+")
-    if not prefixEnd then
-        _, prefixEnd = string.find(body, "^%s*/[rR][uU][nN][ \t]+")
+local function skipLongBracket(text, startAt)
+    local _, openerEnd, equals = string.find(text, "^%[(=*)%[", startAt)
+    if not openerEnd then return nil end
+    local closer = "]" .. equals .. "]"
+    if equals ~= "" then
+        local _, last = string.find(text, closer, openerEnd + 1, true)
+        return last
     end
-    if prefixEnd then body = string.sub(body, prefixEnd + 1) end
-    return loadstring(body, "=RML " .. name)
+
+    -- Lua 5.0 also allows nested plain long brackets.
+    local depth, position = 1, openerEnd + 1
+    while depth > 0 do
+        local first, last = string.find(text, "[[", position, true)
+        local closeStart, closeEnd = string.find(text, closer, position, true)
+        if not closeStart then return nil end
+        if first and first < closeStart then
+            depth, position = depth + 1, last + 1
+        else
+            depth, position = depth - 1, closeEnd + 1
+        end
+    end
+    return position - 1
+end
+
+local function skipQuoted(text, position, quote)
+    position = position + 1
+    while position <= string.len(text) do
+        local char = string.sub(text, position, position)
+        if char == quote then return position end
+        if char == "\\" then position = position + 1 end
+        position = position + 1
+    end
+end
+
+function RML.LuaNonCodeEnd(text, position)
+    local char = string.sub(text, position, position)
+    if char == "'" or char == '"' then
+        return skipQuoted(text, position, char) or string.len(text)
+    end
+    local bracket = position
+    if string.sub(text, position, position + 1) == "--" then
+        bracket = position + 2
+        if not string.find(text, "^%[=*%[", bracket) then
+            local newline = string.find(text, "[\r\n]", bracket)
+            return newline and newline - 1 or string.len(text)
+        end
+    end
+    if string.find(text, "^%[=*%[", bracket) then
+        return skipLongBracket(text, bracket) or string.len(text)
+    end
+end
+
+local function scriptPrefixEnd(text, position)
+    local _, last, word = string.find(text, "^[ \t]*/([A-Za-z]+)", position)
+    if not word then return nil end
+    word = string.lower(word)
+    if word ~= "script" and word ~= "run" then return nil end
+    local nextChar = string.sub(text, last + 1, last + 1)
+    if nextChar ~= "" and not string.find(nextChar, "%s") then return nil end
+    local _, ending = string.find(text, "^[ \t]*", last + 1)
+    return ending
+end
+
+local function firstScriptPrefixEnd(text)
+    local _, lastWhitespace = string.find(text, "^%s*")
+    return scriptPrefixEnd(text, lastWhitespace + 1)
+end
+
+function RML.IsScriptMacro(text)
+    return firstScriptPrefixEnd(text) ~= nil
+end
+
+local function compile(name, body)
+    local chunkName = "=RML " .. name
+    local prefixEnd = firstScriptPrefixEnd(body)
+    if not prefixEnd then return loadstring(body, chunkName) end
+
+    local chunks = {}
+    local startAt, position = prefixEnd + 1, prefixEnd + 1
+    while position <= string.len(body) do
+        local char = string.sub(body, position, position)
+        if char == "\n" or char == "\r" then
+            local nextPrefix = scriptPrefixEnd(body, position + 1)
+            if nextPrefix then
+                table.insert(chunks, string.sub(body, startAt, position - 1))
+                startAt, position = nextPrefix + 1, nextPrefix + 1
+            else
+                position = position + 1
+            end
+        else
+            position = (RML.LuaNonCodeEnd(body, position) or position) + 1
+        end
+    end
+    table.insert(chunks, string.sub(body, startAt))
+    if table.getn(chunks) == 1 then return loadstring(chunks[1], chunkName) end
+
+    local scripts = {}
+    for index, chunk in ipairs(chunks) do
+        local fn, failure = loadstring(chunk, chunkName .. " (script " .. index .. ")")
+        if not fn then return nil, failure end
+        scripts[index] = fn
+    end
+    local count = table.getn(scripts)
+    return function()
+        for index = 1, count - 1 do scripts[index]() end
+        return scripts[count]()
+    end
 end
 
 local function toHex(char)
@@ -152,7 +251,21 @@ local function same(first, second)
 end
 
 local function inCombat()
-    return UnitAffectingCombat("player")
+    local active = UnitAffectingCombat("player")
+    return active == true or active == 1
+end
+
+function RML.AllowsCombatEdits()
+    return not RMLLocalState or RMLLocalState.combatEdits ~= false
+end
+
+function RML.ShouldDeferBodyEdits()
+    return not RML.AllowsCombatEdits() and inCombat()
+end
+
+function RML.SetCombatEdits(enabled)
+    RMLLocalState.combatEdits = enabled
+    if enabled and RML.OnBodyEditsReady then RML.OnBodyEditsReady() end
 end
 
 local timer = CreateFrame("Frame")
@@ -286,6 +399,9 @@ events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("PLAYER_LOGOUT")
 events:SetScript("OnEvent", function()
     if event ~= "PLAYER_LOGIN" then
+        if event == "PLAYER_REGEN_ENABLED" and RML.OnBodyEditsReady then
+            RML.OnBodyEditsReady()
+        end
         RML.Flush()
         return
     end
@@ -309,5 +425,6 @@ events:SetScript("OnEvent", function()
         RML.Status("Library loaded.")
     end
     if RML.OnSync then RML.OnSync() end
+    if RML.OnBodyEditsReady then RML.OnBodyEditsReady() end
     if not failure and next(pending) then scheduleWrite() end
 end)
