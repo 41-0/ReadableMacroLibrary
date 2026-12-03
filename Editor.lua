@@ -200,17 +200,38 @@ label(frame, "Readable Macro Library", 17, -16, "GameFontNormalLarge")
 local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
 close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4)
 
+local editorWidth, editorHeight = 706, 150
 local scroll = CreateFrame("ScrollFrame", nil, frame)
-scroll:SetWidth(724)
-scroll:SetHeight(150)
+scroll:SetWidth(editorWidth)
+scroll:SetHeight(editorHeight)
 scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 17, -295)
 scroll:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8"})
 scroll:SetBackdropColor(0, 0, 0, 0.65)
 scroll:EnableMouseWheel(true)
 
+local scrollbar = CreateFrame("Slider", nil, frame)
+scrollbar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 4, 0)
+scrollbar:SetWidth(14)
+scrollbar:SetHeight(editorHeight)
+scrollbar:SetOrientation("VERTICAL")
+scrollbar:SetMinMaxValues(0, 0)
+scrollbar:SetValueStep(1)
+scrollbar:SetThumbTexture("Interface\\Buttons\\UI-ScrollBar-Knob")
+local thumb = scrollbar:GetThumbTexture()
+if thumb then
+    thumb:SetWidth(14)
+    thumb:SetHeight(22)
+end
+local track = scrollbar:CreateTexture(nil, "BACKGROUND")
+track:SetAllPoints(scrollbar)
+track:SetTexture(0, 0, 0, 0.45)
+scrollbar:EnableMouse(true)
+scrollbar:EnableMouseWheel(true)
+scrollbar:Hide()
+
 local source = CreateFrame("EditBox", nil, scroll)
-source:SetWidth(724)
-source:SetHeight(150)
+source:SetWidth(editorWidth)
+source:SetHeight(editorHeight)
 source:SetMultiLine(true)
 source:SetAutoFocus(false)
 source:SetFontObject(ChatFontNormal)
@@ -219,23 +240,47 @@ source:SetAltArrowKeyMode(false)
 scroll:SetScrollChild(source)
 source:SetScript("OnEscapePressed", function() source:ClearFocus() end)
 source:SetScript("OnTabPressed", function() source:Insert(indentUnit) end)
+local updatingScrollbar
 local function scrollTo(offset)
-    scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScrollRange(), offset)))
+    local range = math.max(0, scroll:GetVerticalScrollRange() or 0)
+    local position = math.max(0, math.min(range, offset))
+    scroll:SetVerticalScroll(position)
+    updatingScrollbar = true
+    scrollbar:SetMinMaxValues(0, range)
+    scrollbar:SetValue(position)
+    updatingScrollbar = nil
+    if range > 0 then scrollbar:Show() else scrollbar:Hide() end
 end
-scroll:SetScript("OnMouseWheel", function()
-    scrollTo(scroll:GetVerticalScroll() - arg1 * 36)
+
+scrollbar:SetScript("OnValueChanged", function()
+    if not updatingScrollbar then scroll:SetVerticalScroll(scrollbar:GetValue()) end
 end)
-source:SetScript("OnCursorChanged", function()
+
+local function scrollWheel()
+    scrollTo(scroll:GetVerticalScroll() - arg1 * 36)
+end
+scroll:SetScript("OnMouseWheel", scrollWheel)
+scrollbar:SetScript("OnMouseWheel", scrollWheel)
+
+local cursorTop, cursorBottom
+local function scrollToCursor()
     local offset = scroll:GetVerticalScroll()
-    local top = -(arg2 or 0)
-    local bottom = top + (arg4 or 12) + 8
-    if top < offset then offset = top end
-    if bottom > offset + 150 then offset = bottom - 150 end
+    if cursorTop and cursorTop < offset then
+        offset = cursorTop
+    elseif cursorBottom and cursorBottom > offset + editorHeight then
+        offset = cursorBottom - editorHeight
+    end
     scrollTo(offset)
+end
+
+source:SetScript("OnCursorChanged", function()
+    cursorTop = -(arg2 or 0)
+    cursorBottom = cursorTop + (arg4 or 12) + 8
+    scrollToCursor()
 end)
 
 local measure = label(frame, "", 17, -295, "ChatFontNormal")
-measure:SetWidth(712)
+measure:SetWidth(editorWidth - 12)
 measure:SetAlpha(0)
 measure:SetNonSpaceWrap(true)
 local status = label(frame, "", 17, -454)
@@ -299,9 +344,18 @@ source:SetScript("OnTextChanged", function()
     end
     previousText = text
     applyBody()
-    measure:SetText(string.gsub(text, "|", "||") .. "\n ")
-    source:SetHeight(math.max(150, (measure:GetHeight() or 0) + 8))
+    local displayText = string.gsub(text, "|", "||")
+    if displayText == "" or string.sub(displayText, -1) == "\n" then
+        displayText = displayText .. " "
+    end
+    measure:SetText(displayText)
+    source:SetHeight(math.max(editorHeight, (measure:GetHeight() or 0) + 8))
     scroll:UpdateScrollChildRect()
+    if loading then
+        scrollTo(0)
+    else
+        scrollToCursor()
+    end
 end)
 source:SetScript("OnEditFocusLost", function()
     applyBody()
@@ -486,7 +540,7 @@ chooseMacro = function(name)
     source:SetText(draft and draft.text or (entry and entry.body or ""))
     previousText = source:GetText() or ""
     loading = nil
-    scroll:SetVerticalScroll(0)
+    scrollTo(0)
     source:EnableMouse(entry and true or false)
     syncSize(entry)
     title:SetText(selected and (selected .. (draft and " *" or "")) or "Select or create a macro.")

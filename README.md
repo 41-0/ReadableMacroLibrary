@@ -2,12 +2,15 @@
 
 Readable Macro Library is a WoW 1.12.1 addon for writing readable, indented Lua macros. It stores up to **600 macros** across the Common tab and nine class tabs, with 60 slots per tab. Accounts using the same WoW client folder can share the library through Imports.
 
+> [!WARNING]
+> **Nampower is required.** Install and enable Nampower in your WoW client before using Readable Macro Library.
+
 ## Installation
 
 1. Extract the archive and place the `ReadableMacroLibrary` folder in `Interface/AddOns/`.
 2. Start WoW and type `/rml` or left-click the book icon on the minimap. Drag the minimap icon to move it.
 
-Cross-account sharing requires a client extension that provides `ImportFile` and `ExportFile`.
+Cross-account sharing uses the `ImportFile` and `ExportFile` APIs provided by Nampower.
 
 ## Creating and editing macros
 
@@ -15,7 +18,7 @@ Cross-account sharing requires a client extension that provides `ImportFile` and
 2. Click **New Macro** or an empty slot, choose a name and an icon, then click **OK**.
 3. Edit the Lua body directly. Valid changes are available immediately. While the body has a syntax error, the editor marks it as a draft and the last valid version remains active. Drafts are saved for the current account, and runtime errors appear in the library's status area.
 
-The editor accepts Lua with or without a leading `/script` or `/run`. **Tab** inserts four spaces. **Enter** carries over the previous line's indentation, adds four spaces after `then`, and removes up to four spaces or one tab after `end`. Lua comments and whitespace inside strings follow the usual Lua rules.
+The editor accepts Lua with or without a leading `/script` or `/run`. **Tab** inserts four spaces. **Enter** carries over the previous line's indentation, adds four spaces after `then`, and removes up to four spaces or one tab after `end`. Lua comments and whitespace inside strings follow the usual Lua rules. If the macro is longer than the editor's visible area, use the scrollbar on the right or the mouse wheel.
 
 Use **Name / Icon** to edit a macro's name or icon. To change its category, click **Move**, then select the destination tab. Macro names are case-sensitive and must be unique across all tabs. If an older version stored more than 60 macros in a category, the extra entries are retained and the first 60 are shown alphabetically.
 
