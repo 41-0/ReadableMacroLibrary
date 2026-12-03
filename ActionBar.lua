@@ -149,9 +149,14 @@ local function attach(button, provider, resolve, move)
     overlay:Hide()
     local iconParent = provider == "pfui" and overlay or button
     local icon = iconParent:CreateTexture(nil, "ARTWORK")
-    icon:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -3)
-    icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -3, 3)
-    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    if provider == "pfui" then
+        icon:SetAllPoints(button.icon or button)
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    else
+        icon:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -3)
+        icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -3, 3)
+        icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    end
     icon:Hide()
     local caption = overlay:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     caption:SetPoint("BOTTOM", overlay, "BOTTOM", 0, 0)
