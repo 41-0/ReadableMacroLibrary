@@ -255,6 +255,28 @@ local function inCombat()
     return active == true or active == 1
 end
 
+local function installShared(entries, localEntries)
+    for name in pairs(pending) do entries[name] = localEntries[name] end
+    return install(entries)
+end
+
+function RML.ReloadImports()
+    if not ready or inCombat() then return false end
+    local entries, failure = readFile()
+    if not entries then
+        RML.Status("Imports refresh failed. " .. failure)
+        return false
+    end
+
+    local invalid = installShared(entries, records)
+    if invalid > 0 then
+        RML.Status(invalid .. " macros have Lua errors and cannot run.")
+    else
+        RML.Status("Library refreshed from Imports.")
+    end
+    return true
+end
+
 function RML.AllowsCombatEdits()
     return not RMLLocalState or RMLLocalState.combatEdits ~= false
 end
@@ -411,12 +433,12 @@ events:SetScript("OnEvent", function()
     RMLLocalState.pending = pending
 
     local entries, failure = readFile()
+    local invalid
     if entries then
-        for name in pairs(pending) do entries[name] = cached[name] end
+        invalid = installShared(entries, cached)
     else
-        entries = cached
+        invalid = install(cached)
     end
-    local invalid = install(entries)
     if failure then
         RML.Status("Using storage for this account. " .. failure)
     elseif invalid > 0 then

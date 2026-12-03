@@ -629,6 +629,7 @@ RML.OnSync = function()
     end
 end
 frame:SetScript("OnShow", function()
+    if RML.ReloadImports() then RML.RefreshActionBar() end
     combatCheckbox:SetChecked(RML.AllowsCombatEdits() and 1 or nil)
     chooseMacro(selected)
 end)

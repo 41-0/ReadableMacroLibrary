@@ -34,6 +34,6 @@ The library and action bars both display macro names. Names on the action bar us
 
 ## Saving and sharing
 
-Accounts using the same client folder share `Imports/ReadableMacroLibrary.txt`. Run `/reload` to pick up changes saved by another account or client instance. Macros imported from version 0.1.0 use the default icon.
+Accounts using the same client folder share `Imports/ReadableMacroLibrary.txt`. Open the library outside combat or run `/reload` to pick up changes saved by another account or client instance. Opening the library during combat skips the refresh. Pending local edits and drafts are retained. Macros imported from version 0.1.0 use the default icon.
 
 The addon writes the shared file after you pause typing or leave the editor field. The **Apply body edits in combat** checkbox is enabled by default. Turn it off to keep running the last valid macro body during combat and apply queued edits when combat ends. This setting is saved per account. Imports writes wait until combat ends in either mode. Changes deferred by combat or a write failure are saved for the current account and retried the next time the addon loads. Simultaneous writes from separate client instances are possible because the shared file has no cross-process lock.
