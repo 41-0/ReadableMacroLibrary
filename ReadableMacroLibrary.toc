@@ -1,0 +1,11 @@
+## Interface: 11200
+## Title: Readable Macro Library
+## Notes: Shared Lua macro library.
+## Version: 0.4.9
+## OptionalDeps: Bongos_ActionBar
+## SavedVariables: RMLMinimapAngle, RMLLocalState
+## SavedVariablesPerCharacter: RMLActionSlots
+Core.lua
+ActionBar.lua
+Editor.lua
+Minimap.lua

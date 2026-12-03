@@ -1,0 +1,575 @@
+local RML = ReadableMacroLibrary
+local indentUnit = "    "
+
+local function skipLongBracket(text, startAt)
+    local _, openerEnd, equals = string.find(text, "^%[(=*)%[", startAt)
+    if not openerEnd then return nil end
+    local closer = "]" .. equals .. "]"
+    if equals ~= "" then
+        local _, last = string.find(text, closer, openerEnd + 1, true)
+        return last
+    end
+
+    -- Lua 5.0 also allows nested plain long brackets.
+    local depth, position = 1, openerEnd + 1
+    while depth > 0 do
+        local first, last = string.find(text, "[[", position, true)
+        local closeStart, closeEnd = string.find(text, closer, position, true)
+        if not closeStart then return nil end
+        if first and first < closeStart then
+            depth, position = depth + 1, last + 1
+        else
+            depth, position = depth - 1, closeEnd + 1
+        end
+    end
+    return position - 1
+end
+
+local function skipQuoted(text, position, quote)
+    position = position + 1
+    while position <= string.len(text) do
+        local char = string.sub(text, position, position)
+        if char == quote then return position end
+        if char == "\\" then position = position + 1 end
+        position = position + 1
+    end
+end
+
+local function isCodeAt(text, index)
+    local position = 1
+    while position < index do
+        local char = string.sub(text, position, position)
+        local last = position
+        if char == "'" or char == '"' then
+            last = skipQuoted(text, position, char)
+        elseif string.find(text, "^%-%-", position) then
+            position = position + 2
+            if string.find(text, "^%[=*%[", position) then
+                last = skipLongBracket(text, position)
+            else
+                last = string.find(text, "[\r\n]", position)
+            end
+        elseif char == "[" and string.find(text, "^%[=*%[", position) then
+            last = skipLongBracket(text, position)
+        end
+        if not last or last >= index then return false end
+        position = last + 1
+    end
+    return true
+end
+
+local function insertedNewline(before, after, cursor)
+    if string.len(after) ~= string.len(before) + 1 then return nil end
+    if not cursor then
+        cursor = 1
+        while cursor <= string.len(before)
+            and string.sub(before, cursor, cursor) == string.sub(after, cursor, cursor) do
+            cursor = cursor + 1
+        end
+        -- Runs of newlines are indistinguishable by content on the original client.
+        while cursor > 1 and string.sub(after, cursor - 1, cursor - 1) == "\n" do
+            cursor = cursor - 1
+        end
+    end
+    if string.sub(after, cursor, cursor) == "\n"
+        and string.sub(after, 1, cursor - 1) .. string.sub(after, cursor + 1) == before then
+        return cursor
+    end
+end
+
+local function newlineIndent(before, after, cursor)
+    local newline = insertedNewline(before, after, cursor)
+    if not newline then return "" end
+    local prefix = string.sub(after, 1, newline - 1)
+    local _, _, line = string.find(prefix, "([^\r\n]*)$")
+    local _, _, indent = string.find(line, "^([ \t]*)")
+    local wordStart, _, word = string.find(line, "([%w_]+)[ \t]*$")
+    if (word == "then" or word == "end")
+        and isCodeAt(prefix, string.len(prefix) - string.len(line) + wordStart) then
+        if word == "then" then return indent .. indentUnit end
+        if string.sub(indent, -1) == "\t" then return string.sub(indent, 1, -2) end
+        return (string.gsub(indent, " ? ? ? ?$", "", 1))
+    end
+    return indent
+end
+
+local frame = CreateFrame("Frame", "ReadableMacroLibraryFrame", UIParent)
+local backdrop = {
+    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+    tile = true, tileSize = 32, edgeSize = 24,
+    insets = {left = 6, right = 6, top = 6, bottom = 6}
+}
+frame:SetWidth(758)
+frame:SetHeight(483)
+frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+frame:SetFrameStrata("DIALOG")
+frame:SetBackdrop(backdrop)
+frame:EnableMouse(true)
+frame:SetMovable(true)
+frame:SetClampedToScreen(true)
+frame:RegisterForDrag("LeftButton")
+frame:SetScript("OnDragStart", function() frame:StartMoving() end)
+frame:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+frame:Hide()
+table.insert(UISpecialFrames, "ReadableMacroLibraryFrame")
+
+local function label(parent, value, x, y, font)
+    local item = parent:CreateFontString(nil, "OVERLAY", font or "GameFontNormalSmall")
+    item:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    item:SetText(value)
+    return item
+end
+
+local function button(parent, value, width, x, y, click)
+    local item = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    item:SetWidth(width)
+    item:SetHeight(22)
+    item:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    item:SetText(value)
+    item:SetScript("OnClick", click)
+    return item
+end
+
+local function input(parent, name, width, x, y)
+    local box = CreateFrame("EditBox", name, parent, "InputBoxTemplate")
+    box:SetWidth(width)
+    box:SetHeight(20)
+    box:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    box:SetAutoFocus(false)
+    return box
+end
+
+local roundedTexture = "Interface\\AddOns\\ReadableMacroLibrary\\Media\\RoundedButtons.tga"
+
+local function roundedRegion(item, layer, x, y, width, height)
+    local region = item:CreateTexture(nil, layer)
+    region:SetAllPoints(item)
+    region:SetTexture(roundedTexture)
+    region:SetTexCoord(x / 128, (x + width) / 128, y / 128, (y + height) / 128)
+    return region
+end
+
+local function setRoundedSelection(item, selected)
+    if selected then
+        item.border:SetVertexColor(1, 0.78, 0.2, 0.85)
+    else
+        item.border:SetVertexColor(0.8, 0.8, 0.8, 0.28)
+    end
+end
+
+local function styleRounded(item, isTab)
+    local width, height = 35, 35
+    local fillY, borderX, borderY = 2, 42, 2
+    if isTab then
+        width, height = 71, 22
+        fillY, borderX, borderY = 42, 2, 68
+    end
+    local background = roundedRegion(item, "BACKGROUND", 2, fillY, width, height)
+    background:SetVertexColor(0, 0, 0, 0.5)
+    item.border = roundedRegion(item, "OVERLAY", borderX, borderY, width, height)
+    setRoundedSelection(item, false)
+    local highlight = roundedRegion(item, "HIGHLIGHT", 2, fillY, width, height)
+    highlight:SetVertexColor(1, 0.8, 0.25, 0.15)
+end
+
+local function iconButton(parent, size, x, y, rounded)
+    local item = CreateFrame("Button", nil, parent)
+    item:SetWidth(size)
+    item:SetHeight(size)
+    item:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    local texture = item:CreateTexture(nil, "ARTWORK")
+    local inset = rounded and 3 or 2
+    texture:SetPoint("TOPLEFT", item, "TOPLEFT", inset, -inset)
+    texture:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", -inset, inset)
+    texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    item.texture = texture
+    if rounded then
+        styleRounded(item, false)
+    else
+        item:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+        local bg = item:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(item)
+        bg:SetTexture(0.12, 0.12, 0.12, 0.85)
+        item.border = bg
+    end
+    return item
+end
+
+label(frame, "Readable Macro Library", 17, -16, "GameFontNormalLarge")
+local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4)
+
+local scroll = CreateFrame("ScrollFrame", nil, frame)
+scroll:SetWidth(724)
+scroll:SetHeight(150)
+scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 17, -295)
+scroll:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8"})
+scroll:SetBackdropColor(0, 0, 0, 0.65)
+scroll:EnableMouseWheel(true)
+
+local source = CreateFrame("EditBox", nil, scroll)
+source:SetWidth(724)
+source:SetHeight(150)
+source:SetMultiLine(true)
+source:SetAutoFocus(false)
+source:SetFontObject(ChatFontNormal)
+source:SetTextInsets(6, 6, 4, 4)
+source:SetAltArrowKeyMode(false)
+scroll:SetScrollChild(source)
+source:SetScript("OnEscapePressed", function() source:ClearFocus() end)
+source:SetScript("OnTabPressed", function() source:Insert(indentUnit) end)
+local function scrollTo(offset)
+    scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScrollRange(), offset)))
+end
+scroll:SetScript("OnMouseWheel", function()
+    scrollTo(scroll:GetVerticalScroll() - arg1 * 36)
+end)
+source:SetScript("OnCursorChanged", function()
+    local offset = scroll:GetVerticalScroll()
+    local top = -(arg2 or 0)
+    local bottom = top + (arg4 or 12) + 8
+    if top < offset then offset = top end
+    if bottom > offset + 150 then offset = bottom - 150 end
+    scrollTo(offset)
+end)
+
+local measure = label(frame, "", 17, -295, "ChatFontNormal")
+measure:SetWidth(712)
+measure:SetAlpha(0)
+measure:SetNonSpaceWrap(true)
+local status = label(frame, "", 17, -454)
+status:SetWidth(724)
+status:SetHeight(24)
+status:SetJustifyH("LEFT")
+status:SetJustifyV("TOP")
+local title = label(frame, "", 17, -274)
+local category = "Common"
+local slotCount = RML.categoryLimit
+local selected, loading, moveMode
+local drafts, slots, tabs = {}, {}, {}
+local refresh, chooseMacro, showPicker
+local editButton, deleteButton, moveButton
+
+local function showStatus(message)
+    status:SetText((string.gsub(message or "", "|", "||")))
+end
+
+RML.OnRunIssue = function(message)
+    if frame:IsShown() and not drafts[selected] then showStatus(message) end
+end
+
+RML.OnStatus = function(message)
+    if not drafts[selected] then showStatus(message) end
+end
+
+local function applyBody()
+    if loading or not selected then return end
+    local text = source:GetText() or ""
+
+    local entry = RML.Get(selected)
+    if not entry then return end
+    local ok, failure = RML.Save(selected, selected, entry.category, text, entry.icon)
+    if ok then
+        if text ~= entry.body then RML.lastRunIssue = nil end
+        local hadDraft = drafts[selected]
+        drafts[selected] = nil
+        if hadDraft then showStatus(RML.lastStatus) end
+    else
+        drafts[selected] = { text = text, failure = failure }
+        showStatus("Draft: " .. failure)
+    end
+    title:SetText(selected .. (drafts[selected] and " *" or ""))
+end
+
+local previousText = ""
+local insertingIndent
+source:SetScript("OnTextChanged", function()
+    if insertingIndent then return end
+    local text = source:GetText() or ""
+    if not loading then
+        local cursor = source.GetCursorPosition and source:GetCursorPosition()
+        local indent = newlineIndent(previousText, text, cursor)
+        if indent ~= "" then
+            insertingIndent = true
+            source:Insert(indent)
+            insertingIndent = nil
+            text = source:GetText() or ""
+        end
+    end
+    previousText = text
+    applyBody()
+    measure:SetText(string.gsub(text, "|", "||") .. "\n ")
+    source:SetHeight(math.max(150, (measure:GetHeight() or 0) + 8))
+    scroll:UpdateScrollChildRect()
+end)
+source:SetScript("OnEditFocusLost", function()
+    applyBody()
+    RML.Flush()
+end)
+
+local picker = CreateFrame("Frame", "RMLIconPicker", frame)
+picker:SetWidth(434)
+picker:SetHeight(380)
+picker:SetPoint("CENTER", frame, "CENTER", 0, 0)
+picker:SetFrameStrata("FULLSCREEN_DIALOG")
+picker:SetBackdrop(backdrop)
+picker:EnableMouse(true)
+picker:Hide()
+table.insert(UISpecialFrames, "RMLIconPicker")
+label(picker, "Macro name and icon", 17, -16, "GameFontNormalLarge")
+local nameBox = input(picker, "RMLMacroName", 395, 21, -42)
+nameBox:SetMaxLetters(48)
+local pickerStatus = label(picker, "", 17, -333)
+pickerStatus:SetWidth(399)
+pickerStatus:SetJustifyH("LEFT")
+local iconChoices = {}
+local iconPage, iconCount, selectedIcon, editing
+local iconsPerPage = 60
+local iconPageLabel = label(picker, "", 59, -294)
+
+local function updateIcons()
+    local pages = math.max(1, math.ceil(iconCount / iconsPerPage))
+    iconPage = math.max(1, math.min(iconPage, pages))
+    for index, item in ipairs(iconChoices) do
+        local id = (iconPage - 1) * iconsPerPage + index
+        item.path = id <= iconCount and GetMacroIconInfo(id) or nil
+        item.texture:SetTexture(item.path)
+        if item.path and item.path == selectedIcon then
+            item.border:SetTexture(1, 0.78, 0.2, 1)
+        else
+            item.border:SetTexture(0.12, 0.12, 0.12, 0.85)
+        end
+    end
+    iconPageLabel:SetText(iconPage .. " / " .. pages)
+end
+
+for index = 1, iconsPerPage do
+    local item = iconButton(picker, 36, 17 + math.mod(index - 1, 10) * 40,
+        -70 - math.floor((index - 1) / 10) * 36)
+    iconChoices[index] = item
+    item:SetScript("OnClick", function()
+        if item.path and item.path ~= "" then selectedIcon = item.path; updateIcons() end
+    end)
+end
+
+showPicker = function(name)
+    editing = name
+    local entry = RML.Get(name)
+    selectedIcon = entry and entry.icon or RML.defaultIcon
+    iconCount = GetNumMacroIcons() or 0
+    iconPage = 1
+    pickerStatus:SetText("")
+    nameBox:SetText(name or "")
+    updateIcons()
+    picker:Show()
+    nameBox:SetFocus()
+    nameBox:HighlightText()
+end
+
+local function accept()
+    local name = nameBox:GetText()
+    local entry = RML.Get(editing)
+    local ok, failure = RML.Save(editing, name, category, entry and entry.body or "", selectedIcon)
+    if not ok then pickerStatus:SetText(failure); return end
+    if editing and name ~= editing then
+        drafts[name] = drafts[editing]
+        drafts[editing] = nil
+    end
+    picker:Hide()
+    chooseMacro(name)
+end
+nameBox:SetScript("OnEnterPressed", accept)
+nameBox:SetScript("OnEscapePressed", function() picker:Hide() end)
+picker:SetScript("OnHide", function() nameBox:ClearFocus() end)
+button(picker, "<", 34, 17, -287, function() iconPage = iconPage - 1; updateIcons() end)
+button(picker, ">", 34, 108, -287, function() iconPage = iconPage + 1; updateIcons() end)
+button(picker, "OK", 68, 274, -287, accept)
+button(picker, "Cancel", 68, 348, -287, function() picker:Hide() end)
+
+for index = 1, slotCount do
+    local x = 17 + math.mod(index - 1, 15) * 48
+    local y = -44 - math.floor((index - 1) / 15) * 49
+    local item = iconButton(frame, 35, x + 5, y, true)
+    local caption = label(frame, "", x, y - 35)
+    caption:SetWidth(46)
+    caption:SetHeight(13)
+    caption:SetJustifyH("CENTER")
+    item.caption = caption
+    item:RegisterForDrag("LeftButton")
+    item:SetScript("OnDragStart", function() RML.BeginActionDrag(item.macro, item) end)
+    item:SetScript("OnDragStop", RML.EndActionDrag)
+    item:SetScript("OnClick", function()
+        if item.macro then chooseMacro(item.macro) else showPicker(nil) end
+    end)
+    item:SetScript("OnEnter", function()
+        GameTooltip:SetOwner(item, "ANCHOR_RIGHT")
+        GameTooltip:SetText(item.macro or "New Macro")
+        GameTooltip:Show()
+    end)
+    item:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    slots[index] = item
+end
+
+refresh = function()
+    local names = RML.List(category)
+    for index, item in ipairs(slots) do
+        local name = names[index]
+        local entry = RML.Get(name)
+        item.macro = name
+        item.texture:SetTexture(entry and entry.icon or nil)
+        local caption = name or ""
+        if string.len(caption) > 7 then caption = string.sub(caption, 1, 5) .. "..." end
+        item.caption:SetText(caption)
+        setRoundedSelection(item, name and name == selected)
+    end
+    for name, item in pairs(tabs) do
+        local active = name == category
+        setRoundedSelection(item, active)
+        if active then item:LockHighlight() else item:UnlockHighlight() end
+    end
+end
+
+local sizeLabel = label(frame, "", 392, -248)
+local sizeSlider = CreateFrame("Slider", nil, frame)
+sizeSlider:SetPoint("TOPLEFT", frame, "TOPLEFT", 504, -244)
+sizeSlider:SetWidth(223)
+sizeSlider:SetHeight(16)
+sizeSlider:SetOrientation("HORIZONTAL")
+sizeSlider:SetMinMaxValues(RML.minFontSize, RML.maxFontSize)
+sizeSlider:SetValueStep(1)
+sizeSlider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+sizeSlider:EnableMouse(true)
+local track = sizeSlider:CreateTexture(nil, "BACKGROUND")
+track:SetPoint("LEFT", sizeSlider, "LEFT", 0, 0)
+track:SetPoint("RIGHT", sizeSlider, "RIGHT", 0, 0)
+track:SetHeight(4)
+track:SetTexture(0.45, 0.45, 0.45, 0.65)
+
+local settingSlider
+local function syncSize(entry)
+    if entry then
+        local size = entry.fontSize or RML.defaultFontSize
+        settingSlider = true
+        sizeSlider:SetValue(size)
+        settingSlider = nil
+        sizeLabel:SetText("Bar text size: " .. size)
+        sizeLabel:Show()
+        sizeSlider:Show()
+    else
+        sizeLabel:Hide()
+        sizeSlider:Hide()
+    end
+end
+
+sizeSlider:SetScript("OnValueChanged", function()
+    if settingSlider or not selected then return end
+    local entry = RML.Get(selected)
+    if not entry then return end
+    local size = math.floor(sizeSlider:GetValue() + 0.5)
+    local ok, failure = RML.Save(selected, selected, entry.category, entry.body, entry.icon, size)
+    if ok then
+        sizeLabel:SetText("Bar text size: " .. size)
+    else
+        syncSize(entry)
+        showStatus(failure)
+    end
+end)
+
+chooseMacro = function(name)
+    source:ClearFocus()
+    local entry = RML.Get(name)
+    selected = entry and name or nil
+    moveMode = nil
+    local draft = drafts[selected]
+    loading = true
+    source:SetText(draft and draft.text or (entry and entry.body or ""))
+    previousText = source:GetText() or ""
+    loading = nil
+    scroll:SetVerticalScroll(0)
+    source:EnableMouse(entry and true or false)
+    syncSize(entry)
+    title:SetText(selected and (selected .. (draft and " *" or "")) or "Select or create a macro.")
+    if selected then
+        editButton:Enable(); deleteButton:Enable(); moveButton:Enable()
+    else
+        editButton:Disable(); deleteButton:Disable(); moveButton:Disable()
+    end
+    showStatus(draft and ("Draft: " .. draft.failure) or RML.lastRunIssue or RML.lastStatus)
+    refresh()
+end
+
+button(frame, "New Macro", 91, 17, -241, function() showPicker(nil) end)
+editButton = button(frame, "Name / Icon", 104, 114, -241, function() showPicker(selected) end)
+moveButton = button(frame, "Move", 65, 224, -241, function()
+    moveMode = not moveMode
+    showStatus(moveMode and "Choose the destination tab." or RML.lastStatus)
+end)
+deleteButton = button(frame, "Delete", 67, 295, -241, function()
+    frame.deleteName = selected
+    StaticPopup_Show("RML_DELETE_MACRO", selected)
+end)
+StaticPopupDialogs["RML_DELETE_MACRO"] = {
+    text = "Delete macro %s?", button1 = "Delete", button2 = "Cancel",
+    timeout = 0, whileDead = 1, hideOnEscape = 1,
+    OnAccept = function()
+        local name = frame.deleteName
+        if not name then return end
+        local ok, failure = RML.Delete(name)
+        if ok then drafts[name] = nil; chooseMacro(nil) else showStatus(failure) end
+    end
+}
+
+for index, name in ipairs(RML.categories) do
+    local target = name
+    local tab = CreateFrame("Button", nil, frame)
+    tab:SetWidth(71)
+    tab:SetHeight(22)
+    tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 17 + (index - 1) * 73, 0)
+    styleRounded(tab, true)
+    local caption = tab:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    caption:SetPoint("CENTER", tab, "CENTER", 0, 0)
+    caption:SetText(target)
+    tabs[target] = tab
+    tab:SetScript("OnClick", function()
+        if target == category then moveMode = nil; showStatus(RML.lastStatus); return end
+        if moveMode and selected then
+            local entry = RML.Get(selected)
+            local ok, failure = RML.Save(selected, selected, target, entry.body, entry.icon)
+            if not ok then showStatus(failure); return end
+            category = target
+            chooseMacro(selected)
+        else
+            category = target
+            chooseMacro(nil)
+        end
+    end)
+end
+
+RML.OnSync = function()
+    if not RMLLocalState.drafts then RMLLocalState.drafts = drafts end
+    drafts = RMLLocalState.drafts
+    RML.RefreshActionBar()
+    if not frame:IsShown() then return end
+    local entry = RML.Get(selected)
+    if selected and (not entry or entry.category ~= category
+        or (not drafts[selected] and (source:GetText() or "") ~= entry.body)) then
+        chooseMacro(entry and entry.category == category and selected or nil)
+    else
+        syncSize(entry)
+        refresh()
+    end
+end
+frame:SetScript("OnShow", function() chooseMacro(selected) end)
+frame:SetScript("OnHide", function()
+    picker:Hide()
+    applyBody()
+    source:ClearFocus()
+    RML.CancelActionDrag()
+    RML.Flush()
+end)
+function RML.Toggle()
+    if frame:IsShown() then frame:Hide() else frame:Show() end
+end
+SLASH_READABLEMACROLIBRARY1 = "/rml"
+SlashCmdList.READABLEMACROLIBRARY = RML.Toggle

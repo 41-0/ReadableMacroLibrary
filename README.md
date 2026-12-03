@@ -1,0 +1,34 @@
+# Readable Macro Library
+
+Readable Macro Library is a WoW 1.12.1 addon for writing readable, indented Lua macros. It stores up to **600 macros** across the Common tab and nine class tabs, with 60 slots per tab. Accounts using the same WoW client folder can share the library through Imports.
+
+## Installation
+
+1. Extract the archive and place the `ReadableMacroLibrary` folder in `Interface/AddOns/`.
+2. Start WoW and type `/rml` or left-click the book icon on the minimap. Drag the minimap icon to move it.
+
+Cross-account sharing requires a client extension that provides `ImportFile` and `ExportFile`.
+
+## Creating and editing macros
+
+1. Select **Common** or a class tab at the bottom of the window.
+2. Click **New Macro** or an empty slot, choose a name and an icon, then click **OK**.
+3. Edit the Lua body directly. Valid changes are available immediately. While the body has a syntax error, the editor marks it as a draft and the last valid version remains active. Drafts are saved for the current account, and runtime errors appear in the library's status area.
+
+The editor accepts Lua with or without a leading `/script` or `/run`. **Tab** inserts four spaces. **Enter** carries over the previous line's indentation, adds four spaces after `then`, and removes up to four spaces or one tab after `end`. Lua comments and whitespace inside strings follow the usual Lua rules.
+
+Use **Name / Icon** to edit a macro's name or icon. To change its category, click **Move**, then select the destination tab. Macro names are case-sensitive and must be unique across all tabs. If an older version stored more than 60 macros in a category, the extra entries are retained and the first 60 are shown alphabetically.
+
+## Using macros on action bars
+
+Drag a library icon onto an empty slot on the standard action bar or **Bongos_ActionBar**. Run it with a left-click or the slot's existing key binding. Library macros use no standard macro slots. Bongos reveals hidden empty slots while you drag.
+
+To remove an icon, drag it off the bar. If the bar is locked, hold **Shift** for the standard action bar or your configured **Quick Move** key for Bongos. Action bar placements are saved per character and follow renames made on that character.
+
+The library and action bars both display macro names. Names on the action bar use the full width of the icon. Select a macro and adjust **Bar text size** to set its action bar label size from 6 to 16. Hover over an icon to see the full name if the label is shortened.
+
+## Saving and sharing
+
+Accounts using the same client folder share `Imports/ReadableMacroLibrary.txt`. Run `/reload` to pick up changes saved by another account or client instance. Macros imported from version 0.1.0 use the default icon.
+
+The addon writes the shared file after you pause typing or leave the editor field. During combat, valid edits are available immediately and file writes wait until combat ends. Changes deferred by combat or a write failure are saved for the current account and retried the next time the addon loads. Simultaneous writes from separate client instances are possible because the shared file has no cross-process lock.
