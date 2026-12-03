@@ -1,8 +1,8 @@
 ## Interface: 11200
 ## Title: Readable Macro Library
 ## Notes: Shared Lua macro library.
-## Version: 0.4.13
-## OptionalDeps: Bongos_ActionBar
+## Version: 0.4.14
+## OptionalDeps: Bongos_ActionBar, pfUI, Bartender2, ElvUI, DiscordActionBars, ShaguTweaks, tDF
 ## SavedVariables: RMLMinimapAngle, RMLLocalState
 ## SavedVariablesPerCharacter: RMLActionSlots
 Core.lua

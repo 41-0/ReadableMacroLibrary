@@ -1,7 +1,9 @@
 local RML = ReadableMacroLibrary
 local buttons, actionButtons = {}, {}
 local overlayTargets = {}
-local bongosUpdate
+local bongosUpdate, hookedPfBars, hookedDabPage, hookedBartenderGrid
+local refreshFrame, hookedDabAction
+local rediscover, loggedIn
 local revealed = {}
 local dragName, dragSource, dragSlot
 local prefixes = {
@@ -9,13 +11,35 @@ local prefixes = {
     "MultiBarBottomRightButton", "MultiBarRightButton", "MultiBarLeftButton"
 }
 
+local function validSlot(value)
+    local slot = tonumber(value)
+    if slot and slot >= 1 and slot <= 120 and slot == math.floor(slot) then return slot end
+end
+
 local function getSlot(item)
-    if item.bongos then return BActionButton.GetPagedID(item.button:GetID()) end
-    return ActionButton_GetPagedID(item.button)
+    local button, provider = item.button, item.provider
+    if provider == "bongos" then return validSlot(BActionButton.GetPagedID(button:GetID())) end
+    if provider == "pfui" then return validSlot(button.id) end
+    if item.resolve then
+        local ok, value = pcall(item.resolve, button)
+        if ok then return validSlot(value) end
+        return nil
+    end
+    if type(ActionButton_GetPagedID) == "function" then
+        return validSlot(ActionButton_GetPagedID(button))
+    end
+end
+
+local function isDropVisible(item)
+    local button = item.button
+    if not button:IsVisible() then return false end
+    if item.provider == "dab" and button.fauxhidden then return false end
+    local alpha = button.GetEffectiveAlpha and button:GetEffectiveAlpha()
+    return not alpha or alpha > 0
 end
 
 local function binding(slot)
-    local name = RMLActionSlots and RMLActionSlots[slot]
+    local name = slot and RMLActionSlots and RMLActionSlots[slot]
     if name and not HasAction(slot) then return RML.Get(name), name end
 end
 
@@ -36,18 +60,32 @@ local function updateCaption(item, name, size)
 end
 
 local function refreshButton(item, restoreVisibility)
-    local entry, name = binding(getSlot(item))
+    local slot = getSlot(item)
+    local entry, name = binding(slot)
     if entry then
         updateCaption(item, name, entry.fontSize or RML.defaultFontSize)
         item.icon:SetTexture(entry.icon)
         item.icon:Show()
+        item.overlay:SetFrameLevel(item.button:GetFrameLevel() + 2)
         item.overlay:Show()
-        if item.bongos then item.button:Show() end
+        if item.provider == "bongos" or item.provider == "bartender" then
+            local button = item.button
+            if not button:IsShown() and button:GetParent():IsVisible() then
+                item.shownByRML = true
+                button:Show()
+            end
+        end
     else
         local wasAssigned = item.overlay:IsShown()
         item.icon:Hide()
         item.overlay:Hide()
-        if item.bongos and restoreVisibility and wasAssigned then bongosUpdate(item.button) end
+        if restoreVisibility and wasAssigned and item.provider == "bongos" then
+            bongosUpdate(item.button)
+        elseif restoreVisibility and wasAssigned and item.provider == "bartender"
+            and item.shownByRML and slot and not HasAction(slot) then
+            item.button:Hide()
+        end
+        item.shownByRML = nil
     end
 end
 
@@ -81,19 +119,24 @@ local function runBoundMacro(name)
 end
 
 local function canMove(item)
-    if item.bongos then
+    if item.provider == "bongos" then
         return (BActionSets_ButtonsLocked and not isActive(BActionSets_ButtonsLocked()))
             or (BActionSets_IsQuickMoveKeyDown and isActive(BActionSets_IsQuickMoveKeyDown()))
             or isActive(bg_showGrid)
+    end
+    if item.canMove then return isActive(item.canMove(item.button)) end
+    if item.provider == "pfui" and pfUI_config and pfUI_config.bars
+        and pfUI_config.bars.shiftdrag ~= "1" then
+        return LOCK_ACTIONBAR ~= "1" and not isActive(LOCK_ACTIONBAR)
     end
     return (LOCK_ACTIONBAR ~= "1" and not isActive(LOCK_ACTIONBAR))
         or isActive(IsShiftKeyDown())
 end
 
-local function attach(button, bongos)
+local function attach(button, provider, resolve, move)
     local item = actionButtons[button]
     if item then
-        if bongos then item.bongos = true end
+        if provider then item.provider, item.resolve, item.canMove = provider, resolve, move end
         return item
     end
 
@@ -104,7 +147,8 @@ local function attach(button, bongos)
     overlay:RegisterForClicks("LeftButtonUp")
     overlay:RegisterForDrag("LeftButton")
     overlay:Hide()
-    local icon = button:CreateTexture(nil, "ARTWORK")
+    local iconParent = provider == "pfui" and overlay or button
+    local icon = iconParent:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -3)
     icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -3, 3)
     icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
@@ -112,7 +156,8 @@ local function attach(button, bongos)
     local caption = overlay:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     caption:SetPoint("BOTTOM", overlay, "BOTTOM", 0, 0)
     item = {button = button, overlay = overlay, icon = icon, caption = caption,
-        captionFont = STANDARD_TEXT_FONT or caption:GetFont(), bongos = bongos}
+        captionFont = STANDARD_TEXT_FONT or caption:GetFont(), provider = provider,
+        resolve = resolve, canMove = move}
     table.insert(buttons, item)
     actionButtons[button] = item
     overlayTargets[overlay] = item
@@ -129,7 +174,8 @@ local function attach(button, bongos)
         end
     end)
     overlay:SetScript("OnReceiveDrag", function()
-        if not dragName then PlaceAction(getSlot(item)) end
+        local slot = getSlot(item)
+        if slot and not dragName then PlaceAction(slot) end
     end)
     overlay:SetScript("OnDragStart", function()
         if not canMove(item) then return end
@@ -159,11 +205,11 @@ local function connectBongos()
     bongosUpdate = BActionButton.Update
     for id = 1, 120 do
         local button = getglobal("BActionButton" .. id)
-        if button then attach(button, true) end
+        if button then attach(button, "bongos") end
     end
     BActionButton.Update = function(button)
         bongosUpdate(button)
-        refreshButton(attach(button, true))
+        refreshButton(attach(button, "bongos"))
         if revealed[button] then button:Show() end
     end
     local hideGrid = BActionButton.HideGrid
@@ -175,6 +221,141 @@ local function connectBongos()
             end
         end
     end
+end
+
+local function dabCanMove(button)
+    local profile = DAB_Settings and DAB_Settings[DAB_INDEX]
+    local id = button:GetID()
+    local entry = profile and profile.Buttons and profile.Buttons[id]
+    if not entry or isActive(DAB_DRAGGING_UNLOCKED)
+        or (DAB_Check_ModifierKey and DAB_Check_ModifierKey(profile.DragLockOverride)) then return false end
+    if entry.Bar == "F" then
+        local floater = profile.Floaters and profile.Floaters[id]
+        return floater and not isActive(floater.buttonLocked)
+    end
+    local bar = profile.Bar and profile.Bar[entry.Bar]
+    return bar and not isActive(bar.buttonsLocked)
+end
+
+local function discoverKnown()
+    connectBongos()
+    local bartender = Bar1Button1 and Bar1Button1 == getglobal("ActionButton1")
+        and IsAddOnLoaded and isActive(IsAddOnLoaded("Bartender2"))
+    if bartender and not hookedBartenderGrid and type(MultiActionBar_HideAllGrids) == "function" then
+        local nativeHideGrids = MultiActionBar_HideAllGrids
+        hookedBartenderGrid = true
+        MultiActionBar_HideAllGrids = function()
+            nativeHideGrids()
+            refreshFrame:Show()
+        end
+    end
+    for _, prefix in ipairs(prefixes) do
+        for index = 1, 12 do
+            local button = getglobal(prefix .. index)
+            if button then
+                local item = actionButtons[button]
+                if bartender and (not item or not item.provider) then
+                    attach(button, "bartender")
+                else
+                    attach(button)
+                end
+            end
+        end
+    end
+
+    local bars = pfUI and pfUI.bars
+    if bars then
+        for bar = 1, 10 do
+            if bars[bar] then
+                for index = 1, 12 do
+                    local button = bars[bar][index]
+                    if button then attach(button, "pfui") end
+                end
+            end
+        end
+        if hookedPfBars ~= bars and type(bars.ButtonFullUpdate) == "function" then
+            local nativeUpdate = bars.ButtonFullUpdate
+            hookedPfBars = bars
+            bars.ButtonFullUpdate = function(button)
+                nativeUpdate(button)
+                if button and button.bar and button.bar >= 1 and button.bar <= 10 then
+                    refreshButton(attach(button, "pfui"))
+                end
+            end
+        end
+    end
+
+    if DAB_Settings then
+        for index = 1, 120 do
+            local button = getglobal("DAB_ActionButton_" .. index)
+            if button and type(button.GetActionID) == "function" then
+                attach(button, "dab", button.GetActionID, dabCanMove)
+            end
+        end
+        if not hookedDabPage and type(DAB_Bar_SetPage) == "function" then
+            local nativeSetPage = DAB_Bar_SetPage
+            hookedDabPage = true
+            DAB_Bar_SetPage = function(bar, page, override)
+                nativeSetPage(bar, page, override)
+                refresh()
+            end
+        end
+        if not hookedDabAction and type(DAB_ActionButton_SetAction) == "function" then
+            local nativeSetAction = DAB_ActionButton_SetAction
+            hookedDabAction = true
+            DAB_ActionButton_SetAction = function(id, slot)
+                nativeSetAction(id, slot)
+                local item = actionButtons[getglobal("DAB_ActionButton_" .. id)]
+                if item then refreshButton(item) end
+            end
+        end
+    end
+end
+
+local function resolveAttribute(button)
+    if button:GetAttribute("type") == "action" then return button:GetAttribute("action") end
+end
+
+local function resolveTypedAction(button)
+    local kind, slot = button:GetAction()
+    if kind == "action" then return slot end
+end
+
+local function discoverButton(button)
+    local item = actionButtons[button] or overlayTargets[button]
+    if item then return item end
+    if not button or type(button.GetObjectType) ~= "function" then return nil end
+    local kind = button:GetObjectType()
+    if kind ~= "Button" and kind ~= "CheckButton" then return nil end
+    local resolve
+    if type(button.GetAttribute) == "function" then
+        local ok, slot = pcall(resolveAttribute, button)
+        if ok and validSlot(slot) then resolve = resolveAttribute end
+    end
+    if not resolve and button:GetScript("OnReceiveDrag") then
+        resolve = button.GetActionSlot or button.GetActionID
+        if not resolve and type(button.GetAction) == "function" then resolve = resolveTypedAction end
+    end
+    if type(resolve) ~= "function" then return nil end
+    local ok, value = pcall(resolve, button)
+    if ok and validSlot(value) then return attach(button, "generic", resolve) end
+end
+
+local function discoverVisibleButtons()
+    if type(EnumerateFrames) ~= "function" then return end
+    local button = EnumerateFrames()
+    while button do
+        if button:IsVisible() then discoverButton(button) end
+        button = EnumerateFrames(button)
+    end
+end
+
+-- Compatible addons can supply the effective action-slot resolver explicitly.
+function RML.RegisterActionButton(button, resolve, move)
+    if not button or type(button.CreateTexture) ~= "function" or type(resolve) ~= "function" then return end
+    local item = attach(button, "generic", resolve, move)
+    refreshButton(item)
+    return true
 end
 
 local dragIcon = CreateFrame("Frame", nil, UIParent)
@@ -197,6 +378,8 @@ dragIcon:SetScript("OnUpdate", followCursor)
 function RML.BeginActionDrag(name, source, originSlot)
     local entry = RML.Get(name)
     if not entry or not RMLActionSlots or cursorHasAction() or isActive(SpellIsTargeting()) then return end
+    discoverKnown()
+    discoverVisibleButtons()
     GameTooltip:Hide()
     dragName, dragSource, dragSlot = name, source, originSlot
     texture:SetTexture(entry.icon)
@@ -204,10 +387,12 @@ function RML.BeginActionDrag(name, source, originSlot)
     dragIcon:Show()
     for _, item in ipairs(buttons) do
         local button = item.button
-        if item.bongos and not button:IsShown() and button:GetParent():IsVisible()
-            and not HasAction(getSlot(item)) then
-            revealed[button] = item
-            button:Show()
+        if item.provider == "bongos" or item.provider == "bartender" then
+            local slot = getSlot(item)
+            if slot and not button:IsShown() and button:GetParent():IsVisible() and not HasAction(slot) then
+                revealed[button] = item
+                button:Show()
+            end
         end
     end
 end
@@ -216,7 +401,12 @@ function RML.CancelActionDrag()
     dragName, dragSource, dragSlot = nil, nil, nil
     dragIcon:Hide()
     for button, item in pairs(revealed) do
-        bongosUpdate(button)
+        if item.provider == "bongos" then
+            bongosUpdate(button)
+        else
+            local slot = getSlot(item)
+            if slot and not HasAction(slot) then button:Hide() end
+        end
         refreshButton(item)
         revealed[button] = nil
     end
@@ -234,7 +424,13 @@ function RML.EndActionDrag()
     if not dragName then return end
     local name, source, originSlot = dragName, dragSource, dragSlot
     local target = GetMouseFocus()
-    local item = actionButtons[target] or overlayTargets[target]
+    local item = discoverButton(target)
+    local parent = target
+    for _ = 1, 4 do
+        if item or not parent or parent == UIParent or parent == WorldFrame then break end
+        parent = parent:GetParent()
+        item = discoverButton(parent)
+    end
     local x, y = GetCursorPosition()
 
     -- The client may leave mouse focus on the source until the drag handler returns.
@@ -242,12 +438,15 @@ function RML.EndActionDrag()
         item = nil
         if not ReadableMacroLibraryFrame or not cursorOver(ReadableMacroLibraryFrame, x, y) then
             for _, candidate in ipairs(buttons) do
-                if cursorOver(candidate.button, x, y) then item = candidate; break end
+                if isDropVisible(candidate) and cursorOver(candidate.button, x, y)
+                    and (not item or candidate.button:GetFrameLevel() > item.button:GetFrameLevel()) then
+                    item = candidate
+                end
             end
         end
     end
 
-    local slot = item and item.button:IsVisible() and getSlot(item)
+    local slot = item and isDropVisible(item) and getSlot(item)
     RML.CancelActionDrag()
     if not RML.Get(name) or cursorHasAction() or isActive(SpellIsTargeting()) then return end
     if originSlot and RMLActionSlots[originSlot] ~= name then return end
@@ -261,25 +460,37 @@ function RML.EndActionDrag()
     refresh()
 end
 
+-- Update after other addons have finished changing pages or hiding their empty slots.
+refreshFrame = CreateFrame("Frame")
+refreshFrame:Hide()
+refreshFrame:SetScript("OnUpdate", function()
+    refreshFrame:Hide()
+    if rediscover then
+        rediscover = nil
+        discoverKnown()
+        if RMLActionSlots and next(RMLActionSlots) then discoverVisibleButtons() end
+    end
+    refresh()
+end)
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
 events:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 events:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
+events:RegisterEvent("ACTIONBAR_HIDEGRID")
+events:RegisterEvent("ACTIONBAR_SHOWGRID")
 events:SetScript("OnEvent", function()
-    if event == "PLAYER_LOGIN" then
-        if type(ActionButton_GetPagedID) ~= "function" then return end
+    if event == "ADDON_LOADED" then
+        if not loggedIn then return end
+        rediscover = true
+    elseif event == "PLAYER_LOGIN" then
+        loggedIn = true
         if type(RMLActionSlots) ~= "table" then RMLActionSlots = {} end
-        connectBongos()
-        for _, prefix in ipairs(prefixes) do
-            for index = 1, 12 do
-                local button = getglobal(prefix .. index)
-                if button then attach(button) end
-            end
-        end
+        discoverKnown()
 
-        -- The stock key bindings call UseAction with the same paged slot ID.
         local nativeUseAction = UseAction
         UseAction = function(slot, checkCursor, onSelf)
             if RMLActionSlots[slot] and not isActive(SpellIsTargeting()) and not cursorHasAction() then
@@ -289,12 +500,11 @@ events:SetScript("OnEvent", function()
             return nativeUseAction(slot, checkCursor, onSelf)
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
-        connectBongos()
+        discoverKnown()
+        if RMLActionSlots and next(RMLActionSlots) then discoverVisibleButtons() end
     elseif event == "ACTIONBAR_SLOT_CHANGED" and RMLActionSlots then
         local slot = tonumber(arg1)
-        if slot and RMLActionSlots[slot] and HasAction(slot) then
-            RMLActionSlots[slot] = nil
-        end
+        if slot and RMLActionSlots[slot] and HasAction(slot) then RMLActionSlots[slot] = nil end
     end
-    refresh()
+    refreshFrame:Show()
 end)
