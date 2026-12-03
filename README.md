@@ -24,7 +24,7 @@ Use **Name / Icon** to edit a macro's name or icon. To change its category, clic
 
 ## Using macros on action bars
 
-Drag a library icon onto an empty action bar slot. The addon works with the default bars and includes compatibility paths for **Bongos_ActionBar**, **pfUI**, **Bartender2**, **ElvUI 1.12.1** (including ElvUITurtle and ElvUIModernized), and **DiscordActionBars**. **ShaguTweaks** and **Turtle Dragonflight UI** reuse default action buttons. Run it with a left-click or the slot's existing key binding. Library macros use no standard macro slots. Hidden empty slots on visible Bongos and Bartender2 bars are revealed while you drag.
+Drag a library icon onto an empty action bar slot. The addon works with the default bars and includes compatibility paths for **Bongos_ActionBar**, **pfUI**, **Bartender2**, **ElvUI 1.12.1** (including ElvUITurtle and ElvUIModernized), and **DiscordActionBars**. **ShaguTweaks** and **Turtle Dragonflight UI** reuse default action buttons. Run it with a left-click or the slot's existing key binding. Library macros use no standard macro slots. Supported bars draw the macro icon using their own button graphics. Hidden empty slots on visible Bongos and Bartender2 bars are revealed while you drag.
 
 To remove an icon, drag it off the bar. If the bar is locked, hold **Shift** for the standard action bar or your configured **Quick Move** key for Bongos. Action bar placements are saved per character and follow renames made on that character.
 

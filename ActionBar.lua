@@ -3,6 +3,7 @@ local buttons, actionButtons = {}, {}
 local overlayTargets = {}
 local bongosUpdate, hookedPfBars, hookedDabPage, hookedBartenderGrid
 local refreshFrame, hookedDabAction
+local stockUpdate, pfUpdate
 local rediscover, loggedIn
 local revealed = {}
 local dragName, dragSource, dragSlot
@@ -59,38 +60,61 @@ local function updateCaption(item, name, size)
     if caption:GetStringWidth() > width then caption:SetText("") end
 end
 
-local function refreshButton(item, restoreVisibility)
+local function renderWithButton(update, item)
+    local previous = this
+    this = item.button
+    local ok, failure = pcall(update)
+    this = previous
+    if not ok then RML.RunIssue("Action bar", tostring(failure)) end
+end
+
+local function renderButton(item, slot)
+    local button = item.button
+    if item.provider == "bongos" and bongosUpdate then
+        bongosUpdate(button)
+    elseif item.provider == "pfui" and pfUpdate then
+        pfUpdate(button)
+    elseif item.provider == "dab" and type(DAB_ActionButton_Update) == "function" then
+        renderWithButton(DAB_ActionButton_Update, item)
+    elseif (not item.provider or item.provider == "bartender") and stockUpdate then
+        renderWithButton(stockUpdate, item)
+    else
+        -- An unrecognized bar may expose an icon without exposing a refresh API.
+        local name = button:GetName()
+        local icon = button.icon or (name and getglobal(name .. "Icon"))
+        if icon and type(icon.SetTexture) == "function" and slot then
+            local texture = GetActionTexture(slot)
+            icon:SetTexture(texture)
+            if texture then icon:Show() else icon:Hide() end
+        end
+    end
+end
+
+local function refreshButton(item, nativeUpdated)
     local slot = getSlot(item)
     local entry, name = binding(slot)
+    local wasAssigned = item.overlay:IsShown()
+    if not nativeUpdated and (entry or wasAssigned) then renderButton(item, slot) end
     if entry then
         updateCaption(item, name, entry.fontSize or RML.defaultFontSize)
-        item.icon:SetTexture(entry.icon)
-        item.icon:Show()
         item.overlay:SetFrameLevel(item.button:GetFrameLevel() + 2)
         item.overlay:Show()
-        if item.provider == "bongos" or item.provider == "bartender" then
-            local button = item.button
-            if not button:IsShown() and button:GetParent():IsVisible() then
-                item.shownByRML = true
-                button:Show()
-            end
+        local button = item.button
+        -- Some bars hide empty game slots even when GetActionTexture returns an icon.
+        if not button:IsShown() and button:GetParent():IsVisible() then
+            item.shownByRML = true
+            button:Show()
         end
     else
-        local wasAssigned = item.overlay:IsShown()
-        item.icon:Hide()
         item.overlay:Hide()
-        if restoreVisibility and wasAssigned and item.provider == "bongos" then
-            bongosUpdate(item.button)
-        elseif restoreVisibility and wasAssigned and item.provider == "bartender"
-            and item.shownByRML and slot and not HasAction(slot) then
-            item.button:Hide()
-        end
+        if wasAssigned and item.provider == "bartender" and item.shownByRML
+            and slot and not HasAction(slot) then item.button:Hide() end
         item.shownByRML = nil
     end
 end
 
 local function refresh()
-    for _, item in ipairs(buttons) do refreshButton(item, true) end
+    for _, item in ipairs(buttons) do refreshButton(item) end
 end
 
 RML.RefreshActionBar = refresh
@@ -147,20 +171,9 @@ local function attach(button, provider, resolve, move)
     overlay:RegisterForClicks("LeftButtonUp")
     overlay:RegisterForDrag("LeftButton")
     overlay:Hide()
-    local iconParent = provider == "pfui" and overlay or button
-    local icon = iconParent:CreateTexture(nil, "ARTWORK")
-    if provider == "pfui" then
-        icon:SetAllPoints(button.icon or button)
-        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    else
-        icon:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -3)
-        icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -3, 3)
-        icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    end
-    icon:Hide()
     local caption = overlay:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     caption:SetPoint("BOTTOM", overlay, "BOTTOM", 0, 0)
-    item = {button = button, overlay = overlay, icon = icon, caption = caption,
+    item = {button = button, overlay = overlay, caption = caption,
         captionFont = STANDARD_TEXT_FONT or caption:GetFont(), provider = provider,
         resolve = resolve, canMove = move}
     table.insert(buttons, item)
@@ -214,7 +227,7 @@ local function connectBongos()
     end
     BActionButton.Update = function(button)
         bongosUpdate(button)
-        refreshButton(attach(button, "bongos"))
+        refreshButton(attach(button, "bongos"), true)
         if revealed[button] then button:Show() end
     end
     local hideGrid = BActionButton.HideGrid
@@ -280,11 +293,12 @@ local function discoverKnown()
         end
         if hookedPfBars ~= bars and type(bars.ButtonFullUpdate) == "function" then
             local nativeUpdate = bars.ButtonFullUpdate
+            pfUpdate = nativeUpdate
             hookedPfBars = bars
             bars.ButtonFullUpdate = function(button)
                 nativeUpdate(button)
                 if button and button.bar and button.bar >= 1 and button.bar <= 10 then
-                    refreshButton(attach(button, "pfui"))
+                    refreshButton(attach(button, "pfui"), true)
                 end
             end
         end
@@ -412,7 +426,7 @@ function RML.CancelActionDrag()
             local slot = getSlot(item)
             if slot and not HasAction(slot) then button:Hide() end
         end
-        refreshButton(item)
+        refreshButton(item, true)
         revealed[button] = nil
     end
 end
@@ -495,6 +509,32 @@ events:SetScript("OnEvent", function()
         loggedIn = true
         if type(RMLActionSlots) ~= "table" then RMLActionSlots = {} end
         discoverKnown()
+
+        local nativeGetTexture = GetActionTexture
+        GetActionTexture = function(slot)
+            local entry = binding(slot)
+            if entry then return entry.icon end
+            return nativeGetTexture(slot)
+        end
+
+        local nativeIsUsable = IsUsableAction
+        if type(nativeIsUsable) == "function" then
+            IsUsableAction = function(slot)
+                if binding(slot) then return 1 end
+                return nativeIsUsable(slot)
+            end
+        end
+
+        if type(ActionButton_Update) == "function" then
+            stockUpdate = ActionButton_Update
+            ActionButton_Update = function()
+                local item = actionButtons[this]
+                stockUpdate()
+                if item and (not item.provider or item.provider == "bartender") then
+                    refreshButton(item, true)
+                end
+            end
+        end
 
         local nativeUseAction = UseAction
         UseAction = function(slot, checkCursor, onSelf)

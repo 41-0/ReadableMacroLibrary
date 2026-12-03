@@ -46,6 +46,8 @@ local function newlineIndent(before, after, cursor)
     return indent
 end
 
+local editorWidth, editorHeight, editorTop = 706, 225, 295
+local editorBottom = editorTop + editorHeight
 local frame = CreateFrame("Frame", "ReadableMacroLibraryFrame", UIParent)
 local backdrop = {
     bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
@@ -54,7 +56,7 @@ local backdrop = {
     insets = {left = 6, right = 6, top = 6, bottom = 6}
 }
 frame:SetWidth(758)
-frame:SetHeight(483)
+frame:SetHeight(editorBottom + 38)
 frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
 frame:SetFrameStrata("DIALOG")
 frame:SetBackdrop(backdrop)
@@ -153,11 +155,10 @@ label(frame, "Readable Macro Library", 17, -16, "GameFontNormalLarge")
 local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
 close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4)
 
-local editorWidth, editorHeight = 706, 150
 local scroll = CreateFrame("ScrollFrame", nil, frame)
 scroll:SetWidth(editorWidth)
 scroll:SetHeight(editorHeight)
-scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 17, -295)
+scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 17, -editorTop)
 scroll:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8"})
 scroll:SetBackdropColor(0, 0, 0, 0.65)
 scroll:EnableMouseWheel(true)
@@ -232,11 +233,11 @@ source:SetScript("OnCursorChanged", function()
     scrollToCursor()
 end)
 
-local measure = label(frame, "", 17, -295, "ChatFontNormal")
+local measure = label(frame, "", 17, -editorTop, "ChatFontNormal")
 measure:SetWidth(editorWidth - 12)
 measure:SetAlpha(0)
 measure:SetNonSpaceWrap(true)
-local status = label(frame, "", 17, -454)
+local status = label(frame, "", 17, -(editorBottom + 9))
 status:SetWidth(724)
 status:SetHeight(24)
 status:SetJustifyH("LEFT")
