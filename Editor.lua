@@ -788,4 +788,8 @@ function RML.Toggle()
     if frame:IsShown() then frame:Hide() else frame:Show() end
 end
 SLASH_READABLEMACROLIBRARY1 = "/rml"
-SlashCmdList.READABLEMACROLIBRARY = RML.Toggle
+SlashCmdList.READABLEMACROLIBRARY = function(message)
+    local command = string.lower((string.gsub(message or "", "^%s*(.-)%s*$", "%1")))
+    if command == "trace" then RML.PrintExecutionTrace()
+    else RML.Toggle() end
+end

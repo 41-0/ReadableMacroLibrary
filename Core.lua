@@ -74,8 +74,11 @@ function RML.LuaNonCodeEnd(text, position)
 end
 
 local function commandAt(text, position)
-    local _, ending, command = string.find(text, "^[ \t]*/([^%s]+)[ \t]*", position)
-    if command then return string.lower(command), ending + 1 end
+    -- Match a line-local substring: do not depend on ^ with a non-1 start
+    -- position in the client's old Lua pattern implementation.
+    local tail = string.sub(text, position)
+    local _, ending, command = string.find(tail, "^[ \t]*/([^%s]+)[ \t]*")
+    if command then return string.lower(command), position + ending end
 end
 
 local function firstCommandAt(text)
@@ -86,6 +89,37 @@ end
 function RML.IsScriptMacro(text)
     return commandAt(text, firstCommandAt(text)) ~= nil
 end
+
+RML.version = "0.4.38"
+local executionTrace
+local function traceNote(message)
+    if executionTrace and table.getn(executionTrace.lines) < 40 then
+        table.insert(executionTrace.lines, message)
+    end
+end
+local function tracedAction(fn, label)
+    return function()
+        traceNote("START " .. label)
+        local result = fn()
+        traceNote("DONE " .. label)
+        return result
+    end
+end
+function RML.PrintExecutionTrace()
+    local prefix = "RML " .. RML.version .. ": "
+    DEFAULT_CHAT_FRAME:AddMessage(prefix .. "loaded; last macro: " ..
+        (RML.lastExecution and RML.lastExecution.name or "none"))
+    if RML.lastExecution then
+        for _, line in ipairs(RML.lastExecution.lines) do
+            DEFAULT_CHAT_FRAME:AddMessage(prefix .. line)
+        end
+    end
+end
+local traceEvents = CreateFrame("Frame")
+traceEvents:RegisterEvent("UI_ERROR_MESSAGE")
+traceEvents:SetScript("OnEvent", function()
+    if event == "UI_ERROR_MESSAGE" then traceNote("GAME: " .. tostring(arg1)) end
+end)
 
 local commandBox
 local function sendCommand(line)
@@ -101,7 +135,45 @@ local function sendCommand(line)
     commandBox.stickyType, commandBox.chatType = "SAY", "SAY"
     commandBox.tellTarget, commandBox.channelTarget = nil, nil
     commandBox:SetText(line)
-    ChatEdit_SendText(commandBox)
+    local oldThis = this
+    local oldArgs = {arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9}
+    -- Addon commands use the public registration table directly. This also
+    -- avoids chat edit-box hooks swallowing a command or stopping execution.
+    local _, commandEnd, command = string.find(line, "^/([^%s]+)")
+    local handler
+    if command and type(SlashCmdList) == "table" then
+        local wanted = "/" .. string.lower(command)
+        for key, callback in pairs(SlashCmdList) do
+            if type(callback) == "function" then
+                local index = 1
+                local alias = getglobal("SLASH_" .. key .. index)
+                while type(alias) == "string" do
+                    if string.lower(alias) == wanted then
+                        handler = callback
+                        break
+                    end
+                    index = index + 1
+                    alias = getglobal("SLASH_" .. key .. index)
+                end
+            end
+            if handler then break end
+        end
+    end
+    -- Vanilla handlers may read the global this rather than an argument.
+    this = commandBox
+    local ok, failure
+    if handler then
+        traceNote("Dispatch: registered addon handler")
+        local arguments = string.sub(line, commandEnd + 1)
+        arguments = string.gsub(arguments, "^[ \t]+", "")
+        ok, failure = pcall(handler, arguments, commandBox)
+    else
+        traceNote("Dispatch: chat handler")
+        ok, failure = pcall(ChatEdit_SendText, commandBox)
+    end
+    this = oldThis
+    arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 = oldArgs[1], oldArgs[2], oldArgs[3], oldArgs[4], oldArgs[5], oldArgs[6], oldArgs[7], oldArgs[8], oldArgs[9]
+    if not ok then error(failure) end
 end
 
 local function wrapCommand(line)
@@ -111,7 +183,11 @@ end
 local function compile(name, body)
     local chunkName = "=RML " .. name
     local position = firstCommandAt(body)
-    if not commandAt(body, position) then return loadstring(body, chunkName) end
+    if not commandAt(body, position) then
+        local fn, failure = loadstring(body, chunkName)
+        if not fn then return nil, failure end
+        return tracedAction(fn, "Lua body")
+    end
 
     local actions = {}
     local length = string.len(body)
@@ -120,9 +196,15 @@ local function compile(name, body)
         if command and command ~= "script" and command ~= "run" then
             local endAt = string.find(body, "[\r\n]", startAt) or length + 1
             local line = string.sub(body, position, endAt - 1)
-            table.insert(actions, wrapCommand((string.gsub(line, "^[ \t]+", ""))))
-            local _, blankEnd = string.find(body, "^[\r\n]*", endAt)
-            position = blankEnd + 1
+            table.insert(actions, tracedAction(
+                wrapCommand((string.gsub(line, "^[ \t]+", ""))),
+                "step " .. (table.getn(actions) + 1) .. " /" .. command))
+            position = endAt
+            while position <= length do
+                local char = string.sub(body, position, position)
+                if char ~= "\r" and char ~= "\n" then break end
+                position = position + 1
+            end
         else
             startAt = startAt or position
             local endAt = startAt
@@ -135,7 +217,7 @@ local function compile(name, body)
             local label = index == 1 and chunkName or chunkName .. " (step " .. index .. ")"
             local fn, failure = loadstring(string.sub(body, startAt, endAt - 1), label)
             if not fn then return nil, failure end
-            actions[index] = fn
+            table.insert(actions, tracedAction(fn, "step " .. index .. " /" .. (command or "Lua")))
             position = endAt + 1
         end
     end
@@ -237,16 +319,32 @@ function RML.RunIssue(name, message)
 end
 
 function RML_Run(name)
+    local previousTrace = executionTrace
+    executionTrace = {name = tostring(name), lines = {}}
+    RML.lastExecution = executionTrace
     local entry = records[name]
+    local result
     if not entry then
+        traceNote("ERROR: Macro unavailable")
         RML.RunIssue(tostring(name), "Macro unavailable.")
     elseif entry.body == "" then
+        traceNote("ERROR: Empty executable body")
         RML.RunIssue(name, "No executable Lua body. Check the editor for a draft.")
     elseif compiled[name] then
-        return compiled[name]()
+        local ok, value = pcall(compiled[name])
+        if ok then
+            result = value
+            traceNote("FINISHED")
+        else
+            traceNote("ERROR: " .. tostring(value))
+            RML.RunIssue(name, tostring(value))
+        end
     else
+        traceNote("ERROR: No compiled Lua body")
         RML.RunIssue(name, "Lua could not be compiled.")
     end
+    executionTrace = previousTrace
+    return result
 end
 
 function RML.List(category)
