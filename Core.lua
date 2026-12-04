@@ -73,60 +73,78 @@ function RML.LuaNonCodeEnd(text, position)
     end
 end
 
-local function scriptPrefixEnd(text, position)
-    local _, last, word = string.find(text, "^[ \t]*/([A-Za-z]+)", position)
-    if not word then return nil end
-    word = string.lower(word)
-    if word ~= "script" and word ~= "run" then return nil end
-    local nextChar = string.sub(text, last + 1, last + 1)
-    if nextChar ~= "" and not string.find(nextChar, "%s") then return nil end
-    local _, ending = string.find(text, "^[ \t]*", last + 1)
-    return ending
+local function commandAt(text, position)
+    local _, ending, command = string.find(text, "^[ \t]*/([^%s]+)[ \t]*", position)
+    if command then return string.lower(command), ending + 1 end
 end
 
-local function firstScriptPrefixEnd(text)
+local function firstCommandAt(text)
     local _, lastWhitespace = string.find(text, "^%s*")
-    return scriptPrefixEnd(text, lastWhitespace + 1)
+    return lastWhitespace + 1
 end
 
 function RML.IsScriptMacro(text)
-    return firstScriptPrefixEnd(text) ~= nil
+    return commandAt(text, firstCommandAt(text)) ~= nil
+end
+
+local commandBox
+local function sendCommand(line)
+    if not commandBox then
+        commandBox = CreateFrame("EditBox", "RMLCommandEditBox", UIParent)
+        commandBox:SetAutoFocus(false)
+        commandBox:Hide()
+    end
+    local chat = ChatFrameEditBox
+    commandBox.chatFrame = DEFAULT_CHAT_FRAME
+    commandBox.language = chat and chat.language
+    commandBox.lastTell = chat and chat.lastTell or {}
+    commandBox.stickyType, commandBox.chatType = "SAY", "SAY"
+    commandBox.tellTarget, commandBox.channelTarget = nil, nil
+    commandBox:SetText(line)
+    ChatEdit_SendText(commandBox)
+end
+
+local function wrapCommand(line)
+    return function() sendCommand(line) end
 end
 
 local function compile(name, body)
     local chunkName = "=RML " .. name
-    local prefixEnd = firstScriptPrefixEnd(body)
-    if not prefixEnd then return loadstring(body, chunkName) end
+    local position = firstCommandAt(body)
+    if not commandAt(body, position) then return loadstring(body, chunkName) end
 
-    local chunks = {}
-    local startAt, position = prefixEnd + 1, prefixEnd + 1
-    while position <= string.len(body) do
-        local char = string.sub(body, position, position)
-        if char == "\n" or char == "\r" then
-            local nextPrefix = scriptPrefixEnd(body, position + 1)
-            if nextPrefix then
-                table.insert(chunks, string.sub(body, startAt, position - 1))
-                startAt, position = nextPrefix + 1, nextPrefix + 1
-            else
-                position = position + 1
-            end
+    local actions = {}
+    local length = string.len(body)
+    while position <= length do
+        local command, startAt = commandAt(body, position)
+        if command and command ~= "script" and command ~= "run" then
+            local endAt = string.find(body, "[\r\n]", startAt) or length + 1
+            local line = string.sub(body, position, endAt - 1)
+            table.insert(actions, wrapCommand((string.gsub(line, "^[ \t]+", ""))))
+            local _, blankEnd = string.find(body, "^[\r\n]*", endAt)
+            position = blankEnd + 1
         else
-            position = (RML.LuaNonCodeEnd(body, position) or position) + 1
+            startAt = startAt or position
+            local endAt = startAt
+            while endAt <= length do
+                local char = string.sub(body, endAt, endAt)
+                if (char == "\r" or char == "\n") and commandAt(body, endAt + 1) then break end
+                endAt = (RML.LuaNonCodeEnd(body, endAt) or endAt) + 1
+            end
+            local index = table.getn(actions) + 1
+            local label = index == 1 and chunkName or chunkName .. " (step " .. index .. ")"
+            local fn, failure = loadstring(string.sub(body, startAt, endAt - 1), label)
+            if not fn then return nil, failure end
+            actions[index] = fn
+            position = endAt + 1
         end
     end
-    table.insert(chunks, string.sub(body, startAt))
-    if table.getn(chunks) == 1 then return loadstring(chunks[1], chunkName) end
 
-    local scripts = {}
-    for index, chunk in ipairs(chunks) do
-        local fn, failure = loadstring(chunk, chunkName .. " (script " .. index .. ")")
-        if not fn then return nil, failure end
-        scripts[index] = fn
-    end
-    local count = table.getn(scripts)
+    local count = table.getn(actions)
+    if count == 1 then return actions[1] end
     return function()
-        for index = 1, count - 1 do scripts[index]() end
-        return scripts[count]()
+        for index = 1, count - 1 do actions[index]() end
+        return actions[count]()
     end
 end
 

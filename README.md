@@ -18,7 +18,9 @@ Cross-account sharing uses the `ImportFile` and `ExportFile` APIs provided by Na
 2. Click **New Macro** or an empty slot, choose a name and an icon, then click **OK**.
 3. Edit the Lua body directly. Valid changes are available immediately. While the body has a syntax error, the editor marks it as a draft and the last valid version remains active. Drafts are saved for the current account, and runtime errors appear in the library's status area.
 
-The editor accepts plain Lua or multiple `/script` and `/run` commands. Start each command on a new line. Each command runs in order as a separate Lua chunk, so local variables belong to their own command. **Tab** inserts four spaces. **Enter** carries over the previous line's indentation, adds four spaces after `then`, and removes up to four spaces or one tab after `end`. Lua comments and whitespace inside strings follow the usual Lua rules. If the macro is longer than the editor's visible area, use the scrollbar on the right or the mouse wheel.
+The editor accepts plain Lua or a macro that starts with a slash command. Put each command on a separate line. Multiline `/script` and `/run` bodies retain their Lua indentation and execute as separate chunks. Other slash commands (such as `/cast`, `/target`, or `/say`) are passed to WoW's chat command handler. Use `/say` or another explicit chat command to send a message.
+
+**Tab** inserts two spaces by default. Enable **4-space indent** to use four instead. **Enter** carries over the previous line's indentation, adds one level after `then`, and removes one level after `end`. Lua comments and whitespace inside strings follow the usual Lua rules. If the macro is longer than the editor's visible area, use the scrollbar on the right or the mouse wheel.
 
 Use **Name / Icon** to edit a macro's name or icon. To change its category, click **Move**, then select the destination tab. Macro names are case-sensitive and must be unique across all tabs. If an older version stored more than 60 macros in a category, the extra entries are retained and the first 60 are shown alphabetically.
 

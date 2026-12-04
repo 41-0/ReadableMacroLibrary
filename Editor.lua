@@ -1,5 +1,7 @@
 local RML = ReadableMacroLibrary
-local indentUnit = "    "
+local function indentSize()
+    return RMLLocalState and RMLLocalState.indentSize == 4 and 4 or 2
+end
 
 local function isCodeAt(text, index)
     local position = 1
@@ -39,9 +41,9 @@ local function newlineIndent(before, after, cursor)
     local wordStart, _, word = string.find(line, "([%w_]+)[ \t]*$")
     if (word == "then" or word == "end")
         and isCodeAt(prefix, string.len(prefix) - string.len(line) + wordStart) then
-        if word == "then" then return indent .. indentUnit end
+        if word == "then" then return indent .. string.rep(" ", indentSize()) end
         if string.sub(indent, -1) == "\t" then return string.sub(indent, 1, -2) end
-        return (string.gsub(indent, " ? ? ? ?$", "", 1))
+        return (string.gsub(indent, string.rep(" ?", indentSize()) .. "$", "", 1))
     end
     return indent
 end
@@ -193,7 +195,7 @@ source:SetTextInsets(6, 6, 4, 4)
 source:SetAltArrowKeyMode(false)
 scroll:SetScrollChild(source)
 source:SetScript("OnEscapePressed", function() source:ClearFocus() end)
-source:SetScript("OnTabPressed", function() source:Insert(indentUnit) end)
+source:SetScript("OnTabPressed", function() source:Insert(string.rep(" ", indentSize())) end)
 local updatingScrollbar
 local function scrollTo(offset)
     local range = math.max(0, scroll:GetVerticalScrollRange() or 0)
@@ -331,6 +333,16 @@ RML.OnBodyEditsReady = function()
     retryOldScriptDrafts = false
     if selectedUpdated and frame:IsShown() then showBodyState() end
 end
+
+local indentCheckbox = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+indentCheckbox:SetWidth(20)
+indentCheckbox:SetHeight(20)
+indentCheckbox:SetPoint("TOPLEFT", frame, "TOPLEFT", 400, -11)
+label(frame, "4-space indent", 423, -16)
+indentCheckbox:SetScript("OnClick", function()
+    local checked = indentCheckbox:GetChecked()
+    RMLLocalState.indentSize = (checked == 1 or checked == true) and 4 or 2
+end)
 
 local combatCheckbox = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
 combatCheckbox:SetWidth(20)
@@ -631,6 +643,7 @@ RML.OnSync = function()
 end
 frame:SetScript("OnShow", function()
     if RML.ReloadImports() then RML.RefreshActionBar() end
+    indentCheckbox:SetChecked(indentSize() == 4 and 1 or nil)
     combatCheckbox:SetChecked(RML.AllowsCombatEdits() and 1 or nil)
     chooseMacro(selected)
 end)
