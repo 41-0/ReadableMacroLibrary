@@ -391,7 +391,7 @@ end)
 
 local picker = CreateFrame("Frame", "RMLIconPicker", frame)
 picker:SetWidth(434)
-picker:SetHeight(380)
+picker:SetHeight(410)
 picker:SetPoint("CENTER", frame, "CENTER", 0, 0)
 picker:SetFrameStrata("FULLSCREEN_DIALOG")
 picker:SetBackdrop(backdrop)
@@ -401,48 +401,161 @@ table.insert(UISpecialFrames, "RMLIconPicker")
 label(picker, "Macro name and icon", 17, -16, "GameFontNormalLarge")
 local nameBox = input(picker, "RMLMacroName", 395, 21, -42)
 nameBox:SetMaxLetters(48)
-local pickerStatus = label(picker, "", 17, -333)
+label(picker, "Search icons", 17, -76)
+local searchBox = input(picker, "RMLIconSearch", 256, 96, -72)
+searchBox:SetMaxLetters(80)
+local pickerStatus = label(picker, "", 17, -363)
 pickerStatus:SetWidth(399)
 pickerStatus:SetJustifyH("LEFT")
-local iconChoices = {}
-local iconPage, iconCount, selectedIcon, editing
+local iconChoices, iconCatalog = {}, {}
+local iconPage, iconCount, matches, selectedIcon, editing
 local iconsPerPage = 60
-local iconPageLabel = label(picker, "", 59, -294)
+local iconPageLabel = label(picker, "", 59, -324)
+local previousPage, nextPage
+
+local function normalizeIconName(value)
+    value = string.gsub(string.lower(value), "[_%s%-]+", " ")
+    value = string.gsub(value, "^ +", "")
+    return (string.gsub(value, " +$", ""))
+end
+
+local function getIcon(id)
+    local icon = iconCatalog[id]
+    if icon == nil then
+        local path = GetMacroIconInfo(id)
+        if path and path ~= "" then
+            local _, _, name = string.find(path, "([^\\/]+)$")
+            name = name or path
+            name = string.gsub(name, "%.[Bb][Ll][Pp]$", "")
+            name = string.gsub(name, "%.[Tt][Gg][Aa]$", "")
+            icon = {path = path, name = name, searchName = normalizeIconName(name)}
+        else
+            icon = false
+        end
+        iconCatalog[id] = icon
+    end
+    return icon
+end
+
+local function updateIconSelection(item)
+    local selected = item.icon and item.icon.path == selectedIcon
+    if item.selected == selected then return end
+    item.selected = selected
+    if selected then
+        item.border:SetTexture(1, 0.78, 0.2, 1)
+    else
+        item.border:SetTexture(0.12, 0.12, 0.12, 0.85)
+    end
+end
 
 local function updateIcons()
-    local pages = math.max(1, math.ceil(iconCount / iconsPerPage))
+    local count = matches and table.getn(matches) or iconCount
+    local pages = math.max(1, math.ceil(count / iconsPerPage))
     iconPage = math.max(1, math.min(iconPage, pages))
-    for index, item in ipairs(iconChoices) do
-        local id = (iconPage - 1) * iconsPerPage + index
-        item.path = id <= iconCount and GetMacroIconInfo(id) or nil
-        item.texture:SetTexture(item.path)
-        if item.path and item.path == selectedIcon then
-            item.border:SetTexture(1, 0.78, 0.2, 1)
-        else
-            item.border:SetTexture(0.12, 0.12, 0.12, 0.85)
+    iconPageLabel:SetText(count > 0 and (iconPage .. " / " .. pages) or "No results")
+    if iconPage > 1 then previousPage:Enable() else previousPage:Disable() end
+    if iconPage < pages then nextPage:Enable() else nextPage:Disable() end
+
+    for _, item in ipairs(iconChoices) do item:Hide() end
+    GameTooltip:Hide()
+    local offset = (iconPage - 1) * iconsPerPage
+    local shown = 0
+    local visible = math.min(iconsPerPage, count - offset)
+    -- Spread texture loads over frames to limit stalls on previously unseen pages.
+    picker:SetScript("OnUpdate", function()
+        local last = math.min(shown + 15, visible)
+        for index = shown + 1, last do
+            local id = offset + index
+            local item = iconChoices[index]
+            local icon = matches and matches[id] or getIcon(id)
+            if item.icon ~= icon then
+                item.icon = icon
+                item.texture:SetTexture(icon and icon.path or nil)
+            end
+            if icon then
+                updateIconSelection(item)
+                item:Show()
+            end
+        end
+        shown = last
+        if shown == visible then picker:SetScript("OnUpdate", nil) end
+    end)
+end
+
+local spellAliases
+local function getSpellAliases()
+    if not spellAliases then
+        spellAliases = {}
+        for className, spells in pairs(RML.IconSpellNames) do
+            for textureName, spellNames in pairs(spells) do
+                local aliases = spellAliases[textureName]
+                if not aliases then
+                    aliases = {}
+                    spellAliases[textureName] = aliases
+                end
+                table.insert(aliases, className .. " " .. spellNames)
+            end
         end
     end
-    iconPageLabel:SetText(iconPage .. " / " .. pages)
+    return spellAliases
+end
+
+local function matchesIcon(icon, query, aliases)
+    if string.find(icon.searchName, query, 1, true) then return true end
+    local names = aliases[string.lower(icon.name)]
+    if names then
+        for _, name in ipairs(names) do
+            if string.find(name, query, 1, true) then return true end
+        end
+    end
+end
+
+local function filterIcons()
+    if not iconCount then return end
+    local query = normalizeIconName(searchBox:GetText() or "")
+    matches = nil
+    if query ~= "" then
+        matches = {}
+        local aliases = getSpellAliases()
+        for id = 1, iconCount do
+            local icon = getIcon(id)
+            if icon and matchesIcon(icon, query, aliases) then
+                table.insert(matches, icon)
+            end
+        end
+    end
+    iconPage = 1
+    updateIcons()
 end
 
 for index = 1, iconsPerPage do
     local item = iconButton(picker, 36, 17 + math.mod(index - 1, 10) * 40,
-        -70 - math.floor((index - 1) / 10) * 36)
+        -100 - math.floor((index - 1) / 10) * 36)
     iconChoices[index] = item
     item:SetScript("OnClick", function()
-        if item.path and item.path ~= "" then selectedIcon = item.path; updateIcons() end
+        if not item.icon then return end
+        selectedIcon = item.icon.path
+        for _, choice in ipairs(iconChoices) do updateIconSelection(choice) end
     end)
+    item:SetScript("OnEnter", function()
+        if not item.icon then return end
+        GameTooltip:SetOwner(item, "ANCHOR_RIGHT")
+        GameTooltip:SetText(item.icon.name)
+        GameTooltip:Show()
+    end)
+    item:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
 showPicker = function(name)
     editing = name
     local entry = RML.Get(name)
     selectedIcon = entry and entry.icon or RML.defaultIcon
-    iconCount = GetNumMacroIcons() or 0
-    iconPage = 1
+    local count = GetNumMacroIcons() or 0
+    if count ~= iconCount then iconCatalog = {} end
+    iconCount = count
     pickerStatus:SetText("")
     nameBox:SetText(name or "")
-    updateIcons()
+    filterIcons()
     picker:Show()
     nameBox:SetFocus()
     nameBox:HighlightText()
@@ -462,11 +575,28 @@ local function accept()
 end
 nameBox:SetScript("OnEnterPressed", accept)
 nameBox:SetScript("OnEscapePressed", function() picker:Hide() end)
-picker:SetScript("OnHide", function() nameBox:ClearFocus() end)
-button(picker, "<", 34, 17, -287, function() iconPage = iconPage - 1; updateIcons() end)
-button(picker, ">", 34, 108, -287, function() iconPage = iconPage + 1; updateIcons() end)
-button(picker, "OK", 68, 274, -287, accept)
-button(picker, "Cancel", 68, 348, -287, function() picker:Hide() end)
+searchBox:SetScript("OnTextChanged", filterIcons)
+button(picker, "Clear", 54, 362, -71, function()
+    searchBox:SetText("")
+end)
+searchBox:SetScript("OnEnterPressed", function() searchBox:ClearFocus() end)
+searchBox:SetScript("OnEscapePressed", function() picker:Hide() end)
+picker:SetScript("OnHide", function()
+    nameBox:ClearFocus()
+    searchBox:ClearFocus()
+    picker:SetScript("OnUpdate", nil)
+    GameTooltip:Hide()
+end)
+previousPage = button(picker, "<", 34, 17, -317, function()
+    iconPage = iconPage - 1
+    updateIcons()
+end)
+nextPage = button(picker, ">", 34, 142, -317, function()
+    iconPage = iconPage + 1
+    updateIcons()
+end)
+button(picker, "OK", 68, 274, -317, accept)
+button(picker, "Cancel", 68, 348, -317, function() picker:Hide() end)
 
 for index = 1, slotCount do
     local x = 17 + math.mod(index - 1, 15) * 48

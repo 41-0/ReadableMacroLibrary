@@ -22,7 +22,7 @@ The editor accepts plain Lua or a macro that starts with a slash command. Put ea
 
 **Tab** inserts two spaces by default. Enable **4-space indent** to use four instead. **Enter** carries over the previous line's indentation, adds one level after `then`, and removes one level after `end`. Lua comments and whitespace inside strings follow the usual Lua rules. If the macro is longer than the editor's visible area, use the scrollbar on the right or the mouse wheel.
 
-Use **Name / Icon** to edit a macro's name or icon. To change its category, click **Move**, then select the destination tab. Macro names are case-sensitive and must be unique across all tabs. If an older version stored more than 60 macros in a category, the extra entries are retained and the first 60 are shown alphabetically.
+Use **Name / Icon** to edit a macro's name or icon. Search by texture name (for example, `inv sword`) or use English class and spell names from the starter index (for example, `druid`, `healing touch`, or `druid swipe`). The index covers selected Vanilla abilities from all nine classes. Hover over an icon to see its texture name. To change its category, click **Move**, then select the destination tab. Macro names are case-sensitive and must be unique across all tabs. If an older version stored more than 60 macros in a category, the extra entries are retained and the first 60 are shown alphabetically.
 
 ## Using macros on action bars
 
