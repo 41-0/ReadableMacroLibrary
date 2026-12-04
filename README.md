@@ -8,7 +8,7 @@ Readable Macro Library is a WoW 1.12.1 addon for writing readable, indented Lua 
 ## Installation
 
 1. Extract the archive and place the `ReadableMacroLibrary` folder in `Interface/AddOns/`.
-2. Start WoW and type `/rml` or left-click the book icon on the minimap. Drag the minimap icon to move it.
+2. Start WoW and type `/rml` or left-click the book icon on the minimap. The icon starts just below the minimap. Drag it anywhere on screen to save a new position for this account. When MinimapButtonBag is enabled, it can collect the icon. Ctrl-right-click the collected icon to release it before dragging.
 
 Cross-account sharing uses the `ImportFile` and `ExportFile` APIs provided by Nampower.
 
