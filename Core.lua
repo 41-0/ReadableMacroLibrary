@@ -90,7 +90,7 @@ function RML.IsScriptMacro(text)
     return commandAt(text, firstCommandAt(text)) ~= nil
 end
 
-RML.version = "0.4.38"
+RML.version = "0.4.39"
 local executionTrace
 local function traceNote(message)
     if executionTrace and table.getn(executionTrace.lines) < 40 then
@@ -121,59 +121,27 @@ traceEvents:SetScript("OnEvent", function()
     if event == "UI_ERROR_MESSAGE" then traceNote("GAME: " .. tostring(arg1)) end
 end)
 
-local commandBox
+local function submitChatCommand(chat, line)
+    chat:SetText(line)
+    ChatEdit_SendText(chat)
+end
+
 local function sendCommand(line)
-    if not commandBox then
-        commandBox = CreateFrame("EditBox", "RMLCommandEditBox", UIParent)
-        commandBox:SetAutoFocus(false)
-        commandBox:Hide()
-    end
     local chat = ChatFrameEditBox
-    commandBox.chatFrame = DEFAULT_CHAT_FRAME
-    commandBox.language = chat and chat.language
-    commandBox.lastTell = chat and chat.lastTell or {}
-    commandBox.stickyType, commandBox.chatType = "SAY", "SAY"
-    commandBox.tellTarget, commandBox.channelTarget = nil, nil
-    commandBox:SetText(line)
+    local previousText = chat:GetText() or ""
     local oldThis = this
     local oldArgs = {arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9}
-    -- Addon commands use the public registration table directly. This also
-    -- avoids chat edit-box hooks swallowing a command or stopping execution.
-    local _, commandEnd, command = string.find(line, "^/([^%s]+)")
-    local handler
-    if command and type(SlashCmdList) == "table" then
-        local wanted = "/" .. string.lower(command)
-        for key, callback in pairs(SlashCmdList) do
-            if type(callback) == "function" then
-                local index = 1
-                local alias = getglobal("SLASH_" .. key .. index)
-                while type(alias) == "string" do
-                    if string.lower(alias) == wanted then
-                        handler = callback
-                        break
-                    end
-                    index = index + 1
-                    alias = getglobal("SLASH_" .. key .. index)
-                end
-            end
-            if handler then break end
-        end
-    end
-    -- Vanilla handlers may read the global this rather than an argument.
-    this = commandBox
-    local ok, failure
-    if handler then
-        traceNote("Dispatch: registered addon handler")
-        local arguments = string.sub(line, commandEnd + 1)
-        arguments = string.gsub(arguments, "^[ \t]+", "")
-        ok, failure = pcall(handler, arguments, commandBox)
-    else
-        traceNote("Dispatch: chat handler")
-        ok, failure = pcall(ChatEdit_SendText, commandBox)
-    end
+
+    -- Use the actual chat box so Blizzard and addon chat hooks see the same frame.
+    -- Omit the history flag so running a macro does not fill the input history.
+    this = chat
+    traceNote("Dispatch: chat handler")
+    local ok, failure = pcall(submitChatCommand, chat, line)
+    local restored, restoreFailure = pcall(chat.SetText, chat, previousText)
     this = oldThis
     arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 = oldArgs[1], oldArgs[2], oldArgs[3], oldArgs[4], oldArgs[5], oldArgs[6], oldArgs[7], oldArgs[8], oldArgs[9]
     if not ok then error(failure) end
+    if not restored then error(restoreFailure) end
 end
 
 local function wrapCommand(line)

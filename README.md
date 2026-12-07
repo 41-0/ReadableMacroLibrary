@@ -18,7 +18,7 @@ Cross-account sharing uses the `ImportFile` and `ExportFile` APIs provided by Na
 2. Click **New Macro** or an empty slot, choose a name and an icon, then click **OK**.
 3. Edit the Lua body directly. Valid changes are available immediately. While the body has a syntax error, the editor marks it as a draft and the last valid version remains active. Drafts are saved for the current account, and runtime errors appear in the library's status area.
 
-The editor accepts plain Lua or a macro that starts with a slash command. Put each command on a separate line. Multiline `/script` and `/run` bodies retain their Lua indentation and execute as separate chunks. Registered addon slash commands (such as `/decursive` and `/db something`) call their registered handlers directly. Other commands (such as `/cast`, `/target`, or `/say`) use WoW's chat command handler with the legacy edit-box context. Use `/say` or another explicit chat command to send a message.
+The editor accepts plain Lua or a macro that starts with a slash command. Put each command on a separate line. Multiline `/script` and `/run` bodies retain their Lua indentation and execute as separate chunks. Game and addon slash commands (such as `/cast` and `/decursive`) go through WoW's chat command handler using the standard chat edit box. Use `/say` or another explicit chat command to send a message.
 
 General slash commands can be followed by `/script` or `/run` on the next line, including Windows line endings and indented commands. Each step executes in order; legacy `this` and `arg1`–`arg9` values are restored after chat-command dispatch.
 
