@@ -136,8 +136,11 @@ local function cursorHasAction()
         or (CursorHasMacro and isActive(CursorHasMacro()))
 end
 
-local function runBoundMacro(name)
+local function runBoundMacro(name, mouseButton)
+    local previousArg1 = arg1
+    if mouseButton then arg1 = mouseButton end
     local ok, result = pcall(RML_Run, name)
+    arg1 = previousArg1
     if ok then return result end
     RML.RunIssue(name, tostring(result))
 end
@@ -168,7 +171,7 @@ local function attach(button, provider, resolve, move)
     overlay:SetAllPoints(button)
     overlay:SetFrameLevel(button:GetFrameLevel() + 2)
     overlay:EnableMouse(true)
-    overlay:RegisterForClicks("LeftButtonUp")
+    overlay:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     overlay:RegisterForDrag("LeftButton")
     overlay:Hide()
     local caption = overlay:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -181,14 +184,15 @@ local function attach(button, provider, resolve, move)
     overlayTargets[overlay] = item
 
     overlay:SetScript("OnClick", function()
+        local mouseButton = arg1
         if dragName then return end
         local slot = getSlot(item)
         local entry, name = binding(slot)
         if not entry then return end
         if cursorHasAction() then
-            PlaceAction(slot)
+            if mouseButton ~= "RightButton" then PlaceAction(slot) end
         else
-            runBoundMacro(name)
+            runBoundMacro(name, mouseButton)
         end
     end)
     overlay:SetScript("OnReceiveDrag", function()
