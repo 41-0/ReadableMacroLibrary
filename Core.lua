@@ -90,7 +90,7 @@ function RML.IsScriptMacro(text)
     return commandAt(text, firstCommandAt(text)) ~= nil
 end
 
-RML.version = "0.4.40"
+RML.version = "0.4.41"
 local executionTrace
 local function traceNote(message)
     if executionTrace and table.getn(executionTrace.lines) < 40 then

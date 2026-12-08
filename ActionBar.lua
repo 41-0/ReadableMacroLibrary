@@ -521,6 +521,16 @@ events:SetScript("OnEvent", function()
             return nativeGetTexture(slot)
         end
 
+        -- Range addons use the action text to distinguish macros from spells.
+        local nativeGetText = GetActionText
+        if type(nativeGetText) == "function" then
+            GetActionText = function(slot)
+                local entry, name = binding(slot)
+                if entry then return name end
+                return nativeGetText(slot)
+            end
+        end
+
         local nativeIsUsable = IsUsableAction
         if type(nativeIsUsable) == "function" then
             IsUsableAction = function(slot)
