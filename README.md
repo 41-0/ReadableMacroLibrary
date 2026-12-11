@@ -34,7 +34,7 @@ To remove an icon, drag it off the bar. If the bar is locked, hold **Shift** for
 
 For other action bar addons, the library can discover visible buttons that expose their effective action slot through an action attribute, an action-slot method, or a typed action. Buttons with no identifiable action slot need an adapter. An addon can register one with `ReadableMacroLibrary.RegisterActionButton(button, resolveSlot, canMove)`. The resolver receives the button and returns its current WoW action slot. The optional `canMove` function receives the button and returns whether its binding may be dragged.
 
-The library and action bars both display macro names. Names on the action bar use the full width of the icon. Select a macro and adjust **Bar text size** to set its action bar label size from 6 to 16. Hover over an icon to see the full name if the label is shortened.
+The library displays macro names, and the action bar controls its own macro name display. Hover over an icon to see the full name.
 
 ## Saving and sharing
 

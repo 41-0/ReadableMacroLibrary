@@ -641,52 +641,6 @@ refresh = function()
     end
 end
 
-local sizeLabel = label(frame, "", 392, -248)
-local sizeSlider = CreateFrame("Slider", nil, frame)
-sizeSlider:SetPoint("TOPLEFT", frame, "TOPLEFT", 504, -244)
-sizeSlider:SetWidth(223)
-sizeSlider:SetHeight(16)
-sizeSlider:SetOrientation("HORIZONTAL")
-sizeSlider:SetMinMaxValues(RML.minFontSize, RML.maxFontSize)
-sizeSlider:SetValueStep(1)
-sizeSlider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-sizeSlider:EnableMouse(true)
-local track = sizeSlider:CreateTexture(nil, "BACKGROUND")
-track:SetPoint("LEFT", sizeSlider, "LEFT", 0, 0)
-track:SetPoint("RIGHT", sizeSlider, "RIGHT", 0, 0)
-track:SetHeight(4)
-track:SetTexture(0.45, 0.45, 0.45, 0.65)
-
-local settingSlider
-local function syncSize(entry)
-    if entry then
-        local size = entry.fontSize or RML.defaultFontSize
-        settingSlider = true
-        sizeSlider:SetValue(size)
-        settingSlider = nil
-        sizeLabel:SetText("Bar text size: " .. size)
-        sizeLabel:Show()
-        sizeSlider:Show()
-    else
-        sizeLabel:Hide()
-        sizeSlider:Hide()
-    end
-end
-
-sizeSlider:SetScript("OnValueChanged", function()
-    if settingSlider or not selected then return end
-    local entry = RML.Get(selected)
-    if not entry then return end
-    local size = math.floor(sizeSlider:GetValue() + 0.5)
-    local ok, failure = RML.Save(selected, selected, entry.category, entry.body, entry.icon, size)
-    if ok then
-        sizeLabel:SetText("Bar text size: " .. size)
-    else
-        syncSize(entry)
-        showStatus(failure)
-    end
-end)
-
 chooseMacro = function(name)
     source:ClearFocus()
     local entry = RML.Get(name)
@@ -699,7 +653,6 @@ chooseMacro = function(name)
     loading = nil
     scrollTo(0)
     source:EnableMouse(entry and true or false)
-    syncSize(entry)
     title:SetText(selected and (selected .. (draft and " *" or "")) or "Select or create a macro.")
     if selected then
         editButton:Enable(); deleteButton:Enable(); moveButton:Enable()
@@ -767,7 +720,6 @@ RML.OnSync = function()
         or (not drafts[selected] and (source:GetText() or "") ~= entry.body)) then
         chooseMacro(entry and entry.category == category and selected or nil)
     else
-        syncSize(entry)
         refresh()
     end
 end

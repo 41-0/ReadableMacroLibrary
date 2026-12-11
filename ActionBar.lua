@@ -44,22 +44,6 @@ local function binding(slot)
     if name and not HasAction(slot) then return RML.Get(name), name end
 end
 
-local function updateCaption(item, name, size)
-    local width = item.button:GetWidth() or 0
-    if item.captionName == name and item.captionWidth == width and item.captionSize == size then return end
-    item.captionName, item.captionWidth, item.captionSize = name, width, size
-
-    local caption = item.caption
-    if item.captionFont then caption:SetFont(item.captionFont, size, "OUTLINE") end
-    caption:SetText(name)
-    local length = string.len(name)
-    while length > 0 and caption:GetStringWidth() > width do
-        length = length - 1
-        caption:SetText(string.sub(name, 1, length) .. "...")
-    end
-    if caption:GetStringWidth() > width then caption:SetText("") end
-end
-
 local function renderWithButton(update, item)
     local previous = this
     this = item.button
@@ -92,11 +76,10 @@ end
 
 local function refreshButton(item, nativeUpdated)
     local slot = getSlot(item)
-    local entry, name = binding(slot)
+    local entry = binding(slot)
     local wasAssigned = item.overlay:IsShown()
     if not nativeUpdated and (entry or wasAssigned) then renderButton(item, slot) end
     if entry then
-        updateCaption(item, name, entry.fontSize or RML.defaultFontSize)
         item.overlay:SetFrameLevel(item.button:GetFrameLevel() + 2)
         item.overlay:Show()
         local button = item.button
@@ -174,10 +157,7 @@ local function attach(button, provider, resolve, move)
     overlay:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     overlay:RegisterForDrag("LeftButton")
     overlay:Hide()
-    local caption = overlay:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    caption:SetPoint("BOTTOM", overlay, "BOTTOM", 0, 0)
-    item = {button = button, overlay = overlay, caption = caption,
-        captionFont = STANDARD_TEXT_FONT or caption:GetFont(), provider = provider,
+    item = {button = button, overlay = overlay, provider = provider,
         resolve = resolve, canMove = move}
     table.insert(buttons, item)
     actionButtons[button] = item
